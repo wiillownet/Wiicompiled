@@ -35,6 +35,11 @@ namespace MotionTrick {
 void Apply(PADStatus*) noexcept {}
 }
 
+namespace DualSenseHaptics {
+void Update(const PADStatus*) noexcept {}
+bool TakeGameRumble(int32_t, uint32_t) noexcept { return false; }
+}
+
 BOOL PADInit() { return TRUE; }
 BOOL PADReset(u32) { return TRUE; }
 BOOL PADRecalibrate(u32) { return TRUE; }

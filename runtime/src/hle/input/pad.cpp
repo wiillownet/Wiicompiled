@@ -1,6 +1,7 @@
 #include "hle_stubs.h"
 #include "memory.h"
 #include "hle/controller_status_contract.h"
+#include "dualsense_haptics.h"
 #include "input_bindings.h"
 #include "motion_trick.h"
 
@@ -120,6 +121,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     FillTriggersHeldByButtons(statuses);
     InputBindings::Apply(statuses);
     MotionTrick::Apply(statuses);
+    DualSenseHaptics::Update(statuses);
 
     try {
         for (uint32_t i = 0; i < PAD_CHANMAX; ++i) {
@@ -150,6 +152,9 @@ extern "C" void PAD__ControlMotor_HLE(int32_t chan, uint32_t command)
 {
     if (command == PAD_MOTOR_RUMBLE && !g_rumbleEnabled.load(std::memory_order_relaxed)) {
         command = PAD_MOTOR_STOP;
+    }
+    if (DualSenseHaptics::TakeGameRumble(chan, command)) {
+        return;
     }
     PADControlMotor(chan, command);
 }
