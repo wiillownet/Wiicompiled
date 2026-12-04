@@ -65,3 +65,26 @@ Confidence: High
 Decision: Build with llvm-mingw 20260616 UCRT, matching upstream's pin. Defender is not excluded; if incremental builds are slow, exclude only the build output folder.
 Reason: Matching upstream's toolchain avoids codegen differences.
 Revisit if: Upstream bumps its pin.
+
+## 2026-12-03 — Poll game state from the existing PADRead hook, no game-function hooks
+Status: Accepted
+Confidence: Medium
+Decision: The module runs from `PAD__Read_HLE` (already overridden upstream) and reads kart and race state from guest memory once per frame. Events (MT ready, boosts, hits, walls, landings) come from comparing consecutive frames. No new `PPC_NATIVE_OVERRIDE` or wrapper.
+Reason: Three one-line call sites, no retranslation, no change to dispatch priority (so Retro Rewind's Pulsar overrides are untouched), and output-only by construction.
+Alternatives considered: Wrappers on KartMove/KartCollide functions (rejected: new dispatch entries at addresses Pulsar may patch, and retranslation for every change). Writing a per-frame callback into VI retrace (rejected: no advantage over PADRead, which already runs on the guest thread).
+Revisit if: An event cannot be derived from state diffs, or the inferred kart-manager layout fails validation in practice.
+
+## 2026-12-03 — Own rumble only on DualSense ports during a race, blend by default
+Status: Accepted
+Confidence: Medium
+Decision: With the toggle on, the module takes over rumble only on ports whose pad is a DualSense, only while a race is live. The game's own rumble is blended in at `game_rumble_scale` (profile can switch to replace). Other controllers and all menus keep the game's rumble unchanged.
+Reason: Clean fallback for controllers without adaptive triggers, and no surprise outside races.
+Alternatives considered: Custom rumble on every controller type (deferred: different motors need different tuning).
+Revisit if: Players want the custom rumble on other controllers.
+
+## 2026-12-03 — Map local players to ports by order for v1
+Status: Accepted
+Confidence: Low
+Decision: Local human karts, in player-index order, map to active GameCube ports in port order.
+Reason: Exact for one local player. The game's own per-player controller link (`RaceConfig::Player::mControllerId`) has no verified offset yet.
+Revisit if: Split-screen testing shows a DualSense following the wrong kart.
