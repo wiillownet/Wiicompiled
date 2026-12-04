@@ -303,6 +303,15 @@ target_compile_features(mkw_motion_trick_tests PRIVATE cxx_std_17)
 target_compile_options(mkw_motion_trick_tests PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffast-math>)
 add_test(NAME mkw_motion_trick_tests COMMAND mkw_motion_trick_tests)
 
+add_executable(mkw_dualsense_effects_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/dualsense_effects_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/dualsense_effects.cpp")
+target_include_directories(mkw_dualsense_effects_tests PRIVATE
+    "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/third_party/toml11")
+target_compile_features(mkw_dualsense_effects_tests PRIVATE cxx_std_17)
+target_compile_options(mkw_dualsense_effects_tests PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffast-math>)
+add_test(NAME mkw_dualsense_effects_tests COMMAND mkw_dualsense_effects_tests)
+
 # The known-single float helpers are header-only; check them against the generic
 # single-precision forms with the flags translated shards use. x86 builds one binary per
 # CPU profile below (v2 has no FMA3), every other host one for its own ISA.

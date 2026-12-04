@@ -1,0 +1,515 @@
+#include "dualsense_effects.h"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <stdexcept>
+
+#include <toml.hpp>
+
+namespace DualSenseEffects {
+namespace {
+
+// ---- Trigger encoding -------------------------------------------------------------------
+//
+// Effect block layouts follow the DualSense output report as driven by PlayStation titles
+// and documented by the open-source DualSense tooling community. Byte 0 is the mode.
+
+constexpr uint8_t kModeOff = 0x05;
+constexpr uint8_t kModeFeedback = 0x21;
+constexpr uint8_t kModeVibration = 0x26;
+
+// Active zones from startZone to the end, plus a 3-bit level per active zone.
+struct ZoneBits {
+    uint16_t active = 0;
+    uint32_t levels = 0;
+};
+
+ZoneBits ZonesFrom(int startZone, int level) {
+    ZoneBits bits;
+    const uint32_t value = static_cast<uint32_t>(level - 1) & 0x7u;
+    for (int zone = std::clamp(startZone, 0, kZoneCount - 1); zone < kZoneCount; ++zone) {
+        bits.active = static_cast<uint16_t>(bits.active | (1u << zone));
+        bits.levels |= value << (3 * zone);
+    }
+    return bits;
+}
+
+void WriteZones(TriggerEffect& effect, const ZoneBits& bits) {
+    effect[1] = static_cast<uint8_t>(bits.active & 0xFF);
+    effect[2] = static_cast<uint8_t>(bits.active >> 8);
+    effect[3] = static_cast<uint8_t>(bits.levels & 0xFF);
+    effect[4] = static_cast<uint8_t>((bits.levels >> 8) & 0xFF);
+    effect[5] = static_cast<uint8_t>((bits.levels >> 16) & 0xFF);
+    effect[6] = static_cast<uint8_t>((bits.levels >> 24) & 0xFF);
+}
+
+// ---- Profile parsing --------------------------------------------------------------------
+
+class ProfileError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+std::string Where(std::string_view section, std::string_view key) {
+    return std::string(section) + "." + std::string(key);
+}
+
+const toml::value* Find(const toml::value& table, std::string_view key) {
+    if (!table.is_table()) {
+        return nullptr;
+    }
+    const auto& entries = table.as_table();
+    const auto it = entries.find(std::string(key));
+    return it == entries.end() ? nullptr : &it->second;
+}
+
+void ReadFloat(const toml::value& table, std::string_view section, std::string_view key, float& out,
+               float min, float max) {
+    const toml::value* value = Find(table, key);
+    if (value == nullptr) {
+        return;
+    }
+    double number = 0.0;
+    if (value->is_floating()) {
+        number = value->as_floating();
+    } else if (value->is_integer()) {
+        number = static_cast<double>(value->as_integer());
+    } else {
+        throw ProfileError(Where(section, key) + " must be a number");
+    }
+    out = std::clamp(static_cast<float>(number), min, max);
+}
+
+void ReadInt(const toml::value& table, std::string_view section, std::string_view key, int& out, int min,
+             int max) {
+    const toml::value* value = Find(table, key);
+    if (value == nullptr) {
+        return;
+    }
+    if (!value->is_integer()) {
+        throw ProfileError(Where(section, key) + " must be a whole number");
+    }
+    out = static_cast<int>(std::clamp<int64_t>(value->as_integer(), min, max));
+}
+
+void ReadBool(const toml::value& table, std::string_view section, std::string_view key, bool& out) {
+    const toml::value* value = Find(table, key);
+    if (value == nullptr) {
+        return;
+    }
+    if (!value->is_boolean()) {
+        throw ProfileError(Where(section, key) + " must be true or false");
+    }
+    out = value->as_boolean();
+}
+
+std::string ReadString(const toml::value& table, std::string_view section, std::string_view key) {
+    const toml::value* value = Find(table, key);
+    if (value == nullptr) {
+        return {};
+    }
+    if (!value->is_string()) {
+        throw ProfileError(Where(section, key) + " must be a string");
+    }
+    return value->as_string();
+}
+
+void ReadRumble(const toml::value& table, std::string_view section, std::string_view key, Rumble& out) {
+    const toml::value* value = Find(table, key);
+    if (value == nullptr) {
+        return;
+    }
+    if (!value->is_table()) {
+        throw ProfileError(Where(section, key) + " must be a table like { low = 0.2, high = 0.4 }");
+    }
+    const std::string where = Where(section, key);
+    ReadFloat(*value, where, "low", out.low, 0.0f, 1.0f);
+    ReadFloat(*value, where, "high", out.high, 0.0f, 1.0f);
+}
+
+void ReadPulse(const toml::value& table, std::string_view section, std::string_view key, Pulse& out) {
+    ReadRumble(table, section, key, out.rumble);
+    if (const toml::value* value = Find(table, key)) {
+        ReadInt(*value, Where(section, key), "frames", out.frames, 0, 600);
+    }
+}
+
+const toml::value& Section(const toml::value& root, std::string_view name) {
+    static const toml::value empty = toml::table{};
+    const toml::value* value = Find(root, name);
+    if (value == nullptr) {
+        return empty;
+    }
+    if (!value->is_table()) {
+        throw ProfileError("[" + std::string(name) + "] must be a section");
+    }
+    return *value;
+}
+
+Profile ParseDocument(const toml::value& root) {
+    Profile profile;
+
+    const toml::value& general = Section(root, "general");
+    ReadFloat(general, "general", "master", profile.master, 0.0f, 1.0f);
+    if (const std::string mode = ReadString(general, "general", "game_rumble"); !mode.empty()) {
+        if (mode == "blend") {
+            profile.gameRumble = GameRumbleMode::Blend;
+        } else if (mode == "replace") {
+            profile.gameRumble = GameRumbleMode::Replace;
+        } else {
+            throw ProfileError("general.game_rumble must be \"blend\" or \"replace\"");
+        }
+    }
+    ReadFloat(general, "general", "game_rumble_scale", profile.gameRumbleScale, 0.0f, 1.0f);
+
+    const toml::value& drift = Section(root, "drift");
+    Profile::Drift& d = profile.drift;
+    ReadBool(drift, "drift", "enabled", d.enabled);
+    if (const std::string trigger = ReadString(drift, "drift", "trigger"); !trigger.empty()) {
+        if (trigger == "right") {
+            d.trigger = Trigger::Right;
+        } else if (trigger == "left") {
+            d.trigger = Trigger::Left;
+        } else {
+            throw ProfileError("drift.trigger must be \"right\" or \"left\"");
+        }
+    }
+    ReadInt(drift, "drift", "start_zone", d.startZone, 0, kZoneCount - 1);
+    ReadInt(drift, "drift", "min_strength", d.minStrength, 1, kMaxStrength);
+    ReadInt(drift, "drift", "max_strength", d.maxStrength, 1, kMaxStrength);
+    d.maxStrength = std::max(d.maxStrength, d.minStrength);
+    ReadInt(drift, "drift", "mt_threshold", d.mtThreshold, 1, 10000);
+    ReadInt(drift, "drift", "smt_threshold", d.smtThreshold, 1, 10000);
+    ReadInt(drift, "drift", "ready_frames", d.readyFrames, 0, 120);
+    ReadInt(drift, "drift", "mt_ready_amplitude", d.mtReadyAmplitude, 1, kMaxStrength);
+    ReadInt(drift, "drift", "mt_ready_frequency", d.mtReadyFrequency, 1, 255);
+    ReadInt(drift, "drift", "smt_ready_amplitude", d.smtReadyAmplitude, 1, kMaxStrength);
+    ReadInt(drift, "drift", "smt_ready_frequency", d.smtReadyFrequency, 1, 255);
+
+    const toml::value& surfaces = Section(root, "surfaces");
+    Profile::Surfaces& s = profile.surfaces;
+    ReadBool(surfaces, "surfaces", "enabled", s.enabled);
+    ReadFloat(surfaces, "surfaces", "grit", s.grit, 0.0f, 1.0f);
+    ReadFloat(surfaces, "surfaces", "full_speed_ratio", s.fullSpeedRatio, 0.05f, 2.0f);
+    ReadRumble(surfaces, "surfaces", "road", s.road);
+    ReadRumble(surfaces, "surfaces", "loose", s.loose);
+    ReadRumble(surfaces, "surfaces", "offroad", s.offroad);
+    ReadRumble(surfaces, "surfaces", "heavy_offroad", s.heavyOffroad);
+    ReadRumble(surfaces, "surfaces", "ice", s.ice);
+    ReadFloat(surfaces, "surfaces", "ice_grit", s.iceGrit, 0.0f, 1.0f);
+
+    const toml::value& events = Section(root, "events");
+    Profile::Events& e = profile.events;
+    ReadPulse(events, "events", "boost_panel", e.boostPanel);
+    ReadPulse(events, "events", "mushroom", e.mushroom);
+    ReadPulse(events, "events", "mt_release", e.mtRelease);
+    ReadPulse(events, "events", "smt_release", e.smtRelease);
+    ReadPulse(events, "events", "hit", e.hit);
+    ReadPulse(events, "events", "wall", e.wall);
+    ReadPulse(events, "events", "landing", e.landing);
+    ReadFloat(events, "events", "mushroom_surge_ratio", e.mushroomSurgeRatio, 1.0f, 3.0f);
+    ReadFloat(events, "events", "wall_min_speed", e.wallMinSpeed, 0.0f, 500.0f);
+    ReadFloat(events, "events", "wall_full_speed", e.wallFullSpeed, 1.0f, 500.0f);
+    e.wallFullSpeed = std::max(e.wallFullSpeed, e.wallMinSpeed + 1.0f);
+    ReadInt(events, "events", "landing_min_air_frames", e.landingMinAirFrames, 0, 6000);
+
+    return profile;
+}
+
+constexpr std::string_view kDefaultProfile = R"(# DualSense haptics effect profile for WiiCompiled.
+# Edit while the game runs: changes apply within a second. Delete this file to get the
+# defaults back. Keys you leave out keep their default.
+#
+# Rumble values go from 0.0 to 1.0. "low" is the heavy left motor, "high" the light right
+# motor. Pulse lengths are in frames (60 per second).
+
+[general]
+master = 1.0               # scales every rumble effect
+game_rumble = "blend"      # "blend" mixes in the game's own rumble, "replace" drops it
+game_rumble_scale = 0.5    # strength of the game's rumble when blended
+
+[drift]
+enabled = true
+trigger = "right"          # the trigger you drift with: "right" (R2) or "left" (L2)
+start_zone = 3             # where resistance starts: 0 (at rest) to 9 (fully pulled)
+min_strength = 1           # resistance as a drift starts, 1 to 8
+max_strength = 6           # resistance at full charge, 1 to 8
+mt_threshold = 270         # charge for a blue mini-turbo
+smt_threshold = 300        # extra charge for an orange super mini-turbo (karts only)
+ready_frames = 6           # length of the click when a mini-turbo is ready
+mt_ready_amplitude = 6     # click strength, 1 to 8
+mt_ready_frequency = 40    # click frequency in Hz
+smt_ready_amplitude = 8
+smt_ready_frequency = 25
+
+[surfaces]
+enabled = true
+grit = 0.6                 # 0 smooth to 1 fully gritty
+full_speed_ratio = 0.8     # speed (fraction of top speed) where surface rumble is strongest
+road = { low = 0.0, high = 0.0 }
+loose = { low = 0.10, high = 0.25 }          # dirt and sand roads
+offroad = { low = 0.30, high = 0.45 }        # grass, dirt and sand off-road
+heavy_offroad = { low = 0.50, high = 0.60 }
+ice = { low = 0.0, high = 0.10 }
+ice_grit = 0.05
+
+[events]
+boost_panel = { low = 0.20, high = 0.90, frames = 10 }
+mushroom = { low = 0.55, high = 0.80, frames = 12 }
+mt_release = { low = 0.30, high = 0.70, frames = 8 }
+smt_release = { low = 0.45, high = 0.90, frames = 10 }
+hit = { low = 1.0, high = 0.60, frames = 20 }
+wall = { low = 0.80, high = 0.40, frames = 7 }
+landing = { low = 0.60, high = 0.30, frames = 6 }
+mushroom_surge_ratio = 1.12  # speed above top speed that counts as a boost
+wall_min_speed = 25.0        # slower wall touches stay silent
+wall_full_speed = 80.0       # wall bumps at this speed get the full pulse
+landing_min_air_frames = 20  # shorter hops land without a pulse
+)";
+
+float Clamp01(float value) {
+    return std::clamp(value, 0.0f, 1.0f);
+}
+
+Rumble Max(Rumble a, Rumble b) {
+    return {std::max(a.low, b.low), std::max(a.high, b.high)};
+}
+
+Rumble Scale(Rumble rumble, float scale) {
+    return {rumble.low * scale, rumble.high * scale};
+}
+
+bool OnBoost(const KartFrame& frame) {
+    return frame.onBoostPanel || (frame.surfaceFlags & (kSurfaceBoostPanel | kSurfaceBoostRamp)) != 0;
+}
+
+// Long enough to cover the speed-up after an MT or panel so it is not also read as a mushroom.
+constexpr int kBoostCooldownFrames = 30;
+
+} // namespace
+
+TriggerEffect Off() noexcept {
+    TriggerEffect effect{};
+    effect[0] = kModeOff;
+    return effect;
+}
+
+TriggerEffect Feedback(int startZone, int strength) noexcept {
+    if (strength <= 0) {
+        return Off();
+    }
+    TriggerEffect effect{};
+    effect[0] = kModeFeedback;
+    WriteZones(effect, ZonesFrom(startZone, std::min(strength, kMaxStrength)));
+    return effect;
+}
+
+TriggerEffect Vibration(int startZone, int amplitude, int frequency) noexcept {
+    if (amplitude <= 0 || frequency <= 0) {
+        return Off();
+    }
+    TriggerEffect effect{};
+    effect[0] = kModeVibration;
+    WriteZones(effect, ZonesFrom(startZone, std::min(amplitude, kMaxStrength)));
+    effect[9] = static_cast<uint8_t>(std::min(frequency, 255));
+    return effect;
+}
+
+std::array<uint8_t, kEffectsPayloadSize> TriggerPayload(const TriggerEffect& right,
+                                                         const TriggerEffect& left) noexcept {
+    std::array<uint8_t, kEffectsPayloadSize> payload{};
+    payload[0] = kEnableRightTrigger | kEnableLeftTrigger;
+    std::copy(right.begin(), right.end(), payload.begin() + kRightTriggerOffset);
+    std::copy(left.begin(), left.end(), payload.begin() + kLeftTriggerOffset);
+    return payload;
+}
+
+bool ParseProfile(std::string_view text, Profile& profile, std::string& error) {
+    try {
+        profile = ParseDocument(toml::parse_str(std::string(text)));
+        return true;
+    } catch (const ProfileError& e) {
+        error = e.what();
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    return false;
+}
+
+std::string_view DefaultProfileText() noexcept {
+    return kDefaultProfile;
+}
+
+Surface ClassifySurface(const KartFrame& frame) noexcept {
+    const uint32_t kcl = frame.floorKclMask;
+    if (OnBoost(frame) || (kcl & (KclBit(kKclBoostPad) | KclBit(kKclBoostRamp))) != 0) {
+        return Surface::Boost;
+    }
+    if ((kcl & KclBit(kKclHeavyOffroad)) != 0) {
+        return Surface::HeavyOffroad;
+    }
+    if ((kcl & (KclBit(kKclOffroad) | KclBit(kKclWeakOffroad))) != 0 ||
+        (frame.surfaceFlags & kSurfaceOffroad) != 0) {
+        return Surface::Offroad;
+    }
+    if ((kcl & KclBit(kKclSlipperyRoad2)) != 0) {
+        return Surface::Ice;
+    }
+    if ((kcl & KclBit(kKclSlipperyRoad)) != 0) {
+        return Surface::Loose;
+    }
+    return Surface::Road;
+}
+
+void Engine::Reset() noexcept {
+    m_hasPrevious = false;
+    m_previous = KartFrame{};
+    m_mtReadyFired = false;
+    m_smtReadyFired = false;
+    m_readyFrames = 0;
+    m_readyIsSmt = false;
+    m_recentBoostFrames = 0;
+    m_pulses.clear();
+}
+
+void Engine::Start(const Pulse& pulse, float scale) {
+    if (pulse.frames <= 0) {
+        return;
+    }
+    m_pulses.push_back({Scale(pulse.rumble, scale), pulse.frames, pulse.frames});
+}
+
+// xorshift32: cheap, deterministic, and only ever used for output texture.
+float Engine::Noise() noexcept {
+    m_noise ^= m_noise << 13;
+    m_noise ^= m_noise >> 17;
+    m_noise ^= m_noise << 5;
+    return static_cast<float>(m_noise >> 8) / static_cast<float>(1u << 24);
+}
+
+Output Engine::Step(const KartFrame& frame, const Profile& profile, bool gameRumble) noexcept {
+    const Profile::Drift& drift = profile.drift;
+    const Profile::Events& events = profile.events;
+    const bool drifting = frame.driftState != 0;
+
+    // Mini-turbo ready clicks fire once per drift.
+    if (!drifting) {
+        m_mtReadyFired = false;
+        m_smtReadyFired = false;
+        m_readyFrames = 0;
+    } else {
+        if (!m_mtReadyFired && frame.mtCharge >= drift.mtThreshold) {
+            m_mtReadyFired = true;
+            m_readyFrames = drift.readyFrames;
+            m_readyIsSmt = false;
+        }
+        if (!frame.isBike && !m_smtReadyFired && frame.smtCharge >= drift.smtThreshold) {
+            m_smtReadyFired = true;
+            m_readyFrames = drift.readyFrames;
+            m_readyIsSmt = true;
+        }
+    }
+
+    if (m_recentBoostFrames > 0) {
+        --m_recentBoostFrames;
+    }
+
+    if (m_hasPrevious) {
+        const KartFrame& previous = m_previous;
+        if (previous.driftState != 0 && !drifting) {
+            if (!previous.isBike && previous.smtCharge >= drift.smtThreshold) {
+                Start(events.smtRelease);
+                m_recentBoostFrames = kBoostCooldownFrames;
+            } else if (previous.mtCharge >= drift.mtThreshold) {
+                Start(events.mtRelease);
+                m_recentBoostFrames = kBoostCooldownFrames;
+            }
+        }
+        if (OnBoost(frame) && !OnBoost(previous)) {
+            Start(events.boostPanel);
+            m_recentBoostFrames = kBoostCooldownFrames;
+        }
+        if (frame.speedRatio >= events.mushroomSurgeRatio && previous.speedRatio < events.mushroomSurgeRatio &&
+            m_recentBoostFrames == 0) {
+            Start(events.mushroom);
+            m_recentBoostFrames = kBoostCooldownFrames;
+        }
+        if (frame.hit && !previous.hit) {
+            Start(events.hit);
+        }
+        const bool wall = (frame.surfaceFlags & kSurfaceWall) != 0;
+        const bool wasWall = (previous.surfaceFlags & kSurfaceWall) != 0;
+        const float impactSpeed = std::max(std::fabs(frame.speed), std::fabs(previous.speed));
+        if (wall && !wasWall && impactSpeed >= events.wallMinSpeed) {
+            Start(events.wall, Clamp01(impactSpeed / events.wallFullSpeed));
+        }
+        if (frame.grounded && !previous.grounded &&
+            previous.airtime >= static_cast<uint32_t>(events.landingMinAirFrames)) {
+            Start(events.landing);
+        }
+    }
+    m_previous = frame;
+    m_hasPrevious = true;
+
+    Output output;
+
+    TriggerEffect driftEffect = Off();
+    if (drift.enabled) {
+        if (m_readyFrames > 0) {
+            --m_readyFrames;
+            driftEffect = m_readyIsSmt
+                ? Vibration(drift.startZone, drift.smtReadyAmplitude, drift.smtReadyFrequency)
+                : Vibration(drift.startZone, drift.mtReadyAmplitude, drift.mtReadyFrequency);
+        } else if (drifting) {
+            const float mt = static_cast<float>(std::clamp(frame.mtCharge, 0, drift.mtThreshold));
+            const float smt = static_cast<float>(std::clamp(frame.smtCharge, 0, drift.smtThreshold));
+            const float charge = frame.isBike ? mt : mt + smt;
+            const float full = static_cast<float>(frame.isBike ? drift.mtThreshold
+                                                               : drift.mtThreshold + drift.smtThreshold);
+            const float fraction = Clamp01(charge / full);
+            const int strength = drift.minStrength +
+                static_cast<int>(std::lround(fraction * static_cast<float>(drift.maxStrength - drift.minStrength)));
+            driftEffect = Feedback(drift.startZone, strength);
+        }
+    }
+    (drift.trigger == Trigger::Right ? output.right : output.left) = driftEffect;
+
+    Rumble rumble;
+    const Profile::Surfaces& surfaces = profile.surfaces;
+    if (surfaces.enabled && frame.grounded) {
+        Rumble base;
+        float grit = surfaces.grit;
+        switch (ClassifySurface(frame)) {
+        case Surface::Road: base = surfaces.road; break;
+        case Surface::Loose: base = surfaces.loose; break;
+        case Surface::Offroad: base = surfaces.offroad; break;
+        case Surface::HeavyOffroad: base = surfaces.heavyOffroad; break;
+        case Surface::Ice:
+            base = surfaces.ice;
+            grit = surfaces.iceGrit;
+            break;
+        case Surface::Boost: break;
+        }
+        const float speedScale = Clamp01(std::fabs(frame.speedRatio) / surfaces.fullSpeedRatio);
+        rumble = Scale(base, speedScale * (1.0f - grit * Noise()));
+    }
+
+    for (ActivePulse& pulse : m_pulses) {
+        const float envelope = static_cast<float>(pulse.remaining) / static_cast<float>(pulse.frames);
+        rumble = Max(rumble, Scale(pulse.rumble, envelope));
+        --pulse.remaining;
+    }
+    m_pulses.erase(std::remove_if(m_pulses.begin(), m_pulses.end(),
+                                  [](const ActivePulse& pulse) { return pulse.remaining <= 0; }),
+                   m_pulses.end());
+
+    if (gameRumble && profile.gameRumble == GameRumbleMode::Blend) {
+        rumble = Max(rumble, {profile.gameRumbleScale, profile.gameRumbleScale});
+    }
+
+    output.rumble = {Clamp01(rumble.low * profile.master), Clamp01(rumble.high * profile.master)};
+    return output;
+}
+
+} // namespace DualSenseEffects
