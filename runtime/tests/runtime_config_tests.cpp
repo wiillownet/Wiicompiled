@@ -112,6 +112,15 @@ int main() {
                      "shake to trick settings were not loaded")) return 1;
     }
     {
+        std::istringstream input("[controller]\ndualsense_haptics = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "haptics.toml");
+        if (!Require(config.dualSenseHaptics == std::optional<bool>{true},
+                     "dualsense haptics setting was not loaded")) return 1;
+        std::istringstream empty("[controller]\n");
+        if (!Require(!RuntimeConfigFile::ParseConfig(empty, "haptics-default.toml").dualSenseHaptics,
+                     "dualsense haptics must default to unset")) return 1;
+    }
+    {
         std::istringstream input("[controller]\nmotion_trick_sensitivity = 9\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "motion-range.toml");
         if (!Require(!config.motionTrick && !config.motionTrickSensitivity,

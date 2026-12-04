@@ -104,6 +104,7 @@ struct RuntimeUserConfig {
     std::optional<bool> rumbleEnabled;
     // Shake a motion controller to press the D-pad, like shaking a Wii Remote.
     std::optional<bool> motionTrick;
+    std::optional<bool> dualSenseHaptics;
     std::optional<int32_t> motionTrickSensitivity;
     std::optional<int32_t> muteHotkey;
     std::map<std::string, std::string> controllerExpressions;
@@ -414,6 +415,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
 
     config.rumbleEnabled = FindConfigValue<bool>(document, "controller", "rumble");
     config.motionTrick = FindConfigValue<bool>(document, "controller", "motion_trick");
+    config.dualSenseHaptics = FindConfigValue<bool>(document, "controller", "dualsense_haptics");
     if (const auto value = FindConfigInt(document, "controller", "motion_trick_sensitivity"); value && *value >= 1 && *value <= 5) {
         config.motionTrickSensitivity = *value;
     }
@@ -800,6 +802,15 @@ inline bool RumbleEnabled(bool fallback = true) {
 inline bool SetRumbleEnabled(bool value) {
     Mutable().rumbleEnabled = value;
     return WriteSetting("controller", "rumble", value ? "true" : "false");
+}
+
+inline bool DualSenseHapticsEnabled(bool fallback = false) {
+    return Get().dualSenseHaptics.value_or(fallback);
+}
+
+inline bool SetDualSenseHapticsEnabled(bool value) {
+    Mutable().dualSenseHaptics = value;
+    return WriteSetting("controller", "dualsense_haptics", value ? "true" : "false");
 }
 
 inline bool MotionTrickEnabled(bool fallback = false) {
