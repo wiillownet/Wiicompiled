@@ -4,6 +4,7 @@
 #include "aurora_events.h"
 #include "controller_button_names.h"
 #include "controller_mapping_wizard.h"
+#include "dualsense_haptics.h"
 #include "input_bindings.h"
 #include "motion_trick.h"
 #include "game_graphics_options.h"
@@ -745,6 +746,32 @@ void DrawExpressionSettings() {
     }
 }
 
+void DrawDualSenseHapticsSettings() {
+    bool enabled = DualSenseHaptics::Enabled();
+    if (ImGui::Checkbox("DualSense haptics", &enabled)) {
+        DualSenseHaptics::SetEnabled(enabled);
+    }
+    const DualSenseHaptics::ProfileStatus profile = DualSenseHaptics::Profile();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Adaptive-trigger resistance while drifting, with a click when each mini-turbo is ready,\n"
+                          "and rumble for surfaces, boosts, hits and wall bumps. DualSense controllers only;\n"
+                          "other controllers keep the game's own vibration. Mario Kart Wii PAL for now.\n"
+                          "Tune the effects in %s (applied on save).",
+                          profile.path.c_str());
+    }
+    bool anyDualSense = false;
+    for (uint32_t port = 0; port < PAD_MAX_CONTROLLERS; ++port) {
+        anyDualSense |= DualSenseHaptics::PortIsDualSense(port);
+    }
+    if (enabled && !anyDualSense) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(no DualSense assigned)");
+    }
+    if (enabled && !profile.error.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.3f, 1.0f), "Effect profile not applied: %s", profile.error.c_str());
+    }
+}
+
 void DrawRumbleSettings() {
     ImGui::Separator();
     if (ImGui::Checkbox("Controller vibration", &g_rumbleEnabled)) {
@@ -762,6 +789,7 @@ void DrawRumbleSettings() {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Applies to every port.");
     }
+    DrawDualSenseHapticsSettings();
 }
 
 const char* TrickDirectionLabel(MotionTrick::Direction direction) {
@@ -2119,6 +2147,7 @@ void ReleaseControllers() noexcept {
     constexpr std::array<uint32_t, PAD_MAX_CONTROLLERS> stopAll{
         PAD_MOTOR_STOP_HARD, PAD_MOTOR_STOP_HARD, PAD_MOTOR_STOP_HARD, PAD_MOTOR_STOP_HARD};
     PADControlAllMotors(stopAll.data());
+    DualSenseHaptics::ReleaseAll();
     Wiimote::Shutdown();
     // SDL hands LED and rumble reports to its own HIDAPI sender thread rather
     // than writing them here, so without this the process dies before the
