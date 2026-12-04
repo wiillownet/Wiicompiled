@@ -55,14 +55,19 @@ std::atomic<bool> g_enabled{RuntimeConfigFile::DualSenseHapticsEnabled(false)};
 // Set on exit so a last guest frame cannot stiffen the triggers again after release.
 std::atomic<bool> g_shutDown{false};
 
+// Guards everything below that the guest thread touches.
 std::mutex g_mutex;
 std::array<PortState, PAD_CHANMAX> g_ports;
 DualSenseEffects::Profile g_profile;
-std::filesystem::path g_profilePath;
 std::filesystem::file_time_type g_profileTime{};
 bool g_profileLoaded = false;
-std::string g_profileError;
 int g_profileCheckCountdown = 0;
+bool g_reportedError = false;
+
+// What F10 shows, behind its own lock so the menu never waits on a guest frame.
+std::mutex g_statusMutex;
+std::string g_statusPath;
+std::string g_statusError;
 uint32_t g_lastRaceTimer = 0;
 int g_timerStalls = 0;
 
@@ -109,21 +114,29 @@ void SendRumble(SDL_Gamepad* gamepad, PortState& state, uint16_t low, uint16_t h
     state.rumbleTouched = true;
 }
 
-// Puts the controller back the way the game would have it: triggers free, our rumble off.
-void Release(PortState& state) {
+enum class GameRumbleOnRelease { Restore, Drop };
+
+// Puts the controller back the way the game would have it: triggers free, our rumble off,
+// and the game's own motor state handed back. A trigger write that fails while the pad is
+// still connected stays pending and is retried on the next read.
+void Release(uint32_t port, PortState& state, GameRumbleOnRelease gameRumble) {
+    bool triggersPending = false;
     if (state.id != 0 && (state.triggersTouched || state.rumbleTouched)) {
         if (SDL_Gamepad* gamepad = SDL_GetGamepadFromID(state.id)) {
             if (state.triggersTouched) {
-                SDL_SendGamepadEffect(gamepad, ReleasedPayload().data(), static_cast<int>(ReleasedPayload().size()));
+                triggersPending = !SDL_SendGamepadEffect(gamepad, ReleasedPayload().data(),
+                                                         static_cast<int>(ReleasedPayload().size()));
             }
             if (state.rumbleTouched) {
                 SDL_RumbleGamepad(gamepad, 0, 0, 0);
             }
         }
     }
+    if (state.owned && gameRumble == GameRumbleOnRelease::Restore && state.gameRumble && PAD_HLE_RumbleEnabled()) {
+        PADControlMotor(static_cast<s32>(port), PAD_MOTOR_RUMBLE);
+    }
     state.owned = false;
-    state.gameRumble = false;
-    state.triggersTouched = false;
+    state.triggersTouched = triggersPending;
     state.rumbleTouched = false;
     state.lastPayload = {};
     state.lastLow = 0;
@@ -131,13 +144,23 @@ void Release(PortState& state) {
     state.engine.Reset();
 }
 
-void Attach(PortState& state, SDL_Gamepad* gamepad) {
+void Attach(uint32_t port, PortState& state, SDL_Gamepad* gamepad) {
     const SDL_JoystickID id = gamepad != nullptr ? SDL_GetGamepadID(gamepad) : 0;
     if (id == state.id) {
         return;
     }
-    Release(state);
+    Release(port, state, GameRumbleOnRelease::Restore);
+    state.triggersTouched = false; // the old pad is gone or belongs elsewhere now
     state.id = id;
+}
+
+// Taking a port over: whatever the game left running on the motor is ours to stop, since
+// its later STOP will be folded into our output instead of reaching the controller.
+void Acquire(uint32_t port, PortState& state) {
+    if (!state.owned) {
+        PADControlMotor(static_cast<s32>(port), PAD_MOTOR_STOP_HARD);
+        state.owned = true;
+    }
 }
 
 std::filesystem::path ProfilePath() {
@@ -156,48 +179,58 @@ void WriteDefaultProfileIfMissing() {
     }
 }
 
-// Loads the profile when it is new or changed on disk. A broken file keeps the last good
-// profile so a half-typed edit never turns the effects off mid-race.
-void RefreshProfile() {
-    if (g_profileLoaded && --g_profileCheckCountdown > 0) {
-        return;
-    }
-    g_profileCheckCountdown = kProfileCheckInterval;
-    g_profilePath = ProfilePath();
-    if (!g_profileLoaded) {
-        WriteDefaultProfileIfMissing();
-    }
+void PublishStatus(const std::filesystem::path& path, const std::string& error) {
+    std::lock_guard<std::mutex> lock(g_statusMutex);
+    g_statusPath = RuntimeConfigFile::PathToUtf8(path);
+    g_statusError = error;
+}
 
-    std::error_code ec;
-    const auto time = std::filesystem::last_write_time(g_profilePath, ec);
-    if (ec) {
-        if (!g_profileLoaded) {
-            g_profile = DualSenseEffects::Profile{};
-            g_profileLoaded = true;
-            g_profileError.clear();
-        }
-        return;
-    }
-    if (g_profileLoaded && time == g_profileTime) {
-        return;
-    }
-    g_profileTime = time;
-    g_profileLoaded = true;
-
-    std::ifstream file(g_profilePath, std::ios::binary);
+void LoadProfile(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
     std::stringstream text;
     text << file.rdbuf();
     DualSenseEffects::Profile parsed;
     std::string error;
     if (!file || !DualSenseEffects::ParseProfile(text.str(), parsed, error)) {
-        g_profileError = error.empty() ? "could not read the file" : error;
-        RT_LOGF(RT_TAG_HAPTICS, "effect profile not applied (%s): %s\n",
-                RuntimeConfigFile::PathToUtf8(g_profilePath).c_str(), g_profileError.c_str());
+        if (error.empty()) {
+            error = "could not read the file";
+        }
+        RT_LOGF(RT_TAG_HAPTICS, "effect profile not applied (%s): %s\n", RuntimeConfigFile::PathToUtf8(path).c_str(),
+                error.c_str());
+        PublishStatus(path, error);
         return;
     }
     g_profile = parsed;
-    g_profileError.clear();
-    RT_LOGF(RT_TAG_HAPTICS, "effect profile loaded from %s\n", RuntimeConfigFile::PathToUtf8(g_profilePath).c_str());
+    RT_LOGF(RT_TAG_HAPTICS, "effect profile loaded from %s\n", RuntimeConfigFile::PathToUtf8(path).c_str());
+    PublishStatus(path, {});
+}
+
+// Loads the profile when it is new or changed on disk. A broken file keeps the last good
+// profile so a half-typed edit never turns the effects off mid-race. A deleted file brings
+// the defaults back, and a fresh commented copy of them.
+void RefreshProfile() {
+    if (g_profileLoaded && --g_profileCheckCountdown > 0) {
+        return;
+    }
+    g_profileCheckCountdown = kProfileCheckInterval;
+    const std::filesystem::path path = ProfilePath();
+
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        g_profile = DualSenseEffects::Profile{};
+        g_profileTime = {};
+        g_profileLoaded = true;
+        PublishStatus(path, {});
+        WriteDefaultProfileIfMissing();
+        return;
+    }
+    const auto time = std::filesystem::last_write_time(path, ec);
+    if (ec || (g_profileLoaded && time == g_profileTime)) {
+        return;
+    }
+    g_profileTime = time;
+    g_profileLoaded = true;
+    LoadProfile(path);
 }
 
 bool RaceIsLive(const MkwKartState::Snapshot& snapshot) {
@@ -215,33 +248,15 @@ uint16_t MotorLevel(float value) {
     return static_cast<uint16_t>(std::clamp(value, 0.0f, 1.0f) * 65535.0f + 0.5f);
 }
 
-void ReleaseAllLocked() {
-    for (PortState& state : g_ports) {
-        Release(state);
+void ReleaseAllLocked(GameRumbleOnRelease gameRumble) {
+    for (uint32_t port = 0; port < PAD_CHANMAX; ++port) {
+        Release(port, g_ports[port], gameRumble);
     }
 }
 
-} // namespace
-
-bool Enabled() noexcept {
-    return g_enabled.load(std::memory_order_relaxed);
-}
-
-void SetEnabled(bool enabled) noexcept {
-    g_enabled.store(enabled, std::memory_order_relaxed);
-    RuntimeConfigFile::SetDualSenseHapticsEnabled(enabled);
-    if (enabled) {
-        WriteDefaultProfileIfMissing();
-    }
-}
-
-void Update(const PADStatus* statuses) noexcept {
-    if (statuses == nullptr) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(g_mutex);
+void UpdateLocked(const PADStatus* statuses) {
     if (!Enabled() || g_shutDown.load(std::memory_order_relaxed)) {
-        ReleaseAllLocked();
+        ReleaseAllLocked(GameRumbleOnRelease::Restore);
         return;
     }
     RefreshProfile();
@@ -256,7 +271,7 @@ void Update(const PADStatus* statuses) noexcept {
         PortState& state = g_ports[port];
         const bool active = statuses[port].err == PAD_ERR_NONE;
         SDL_Gamepad* gamepad = active ? GamepadForPort(port) : nullptr;
-        Attach(state, gamepad);
+        Attach(port, state, gamepad);
 
         const MkwKartState::LocalKart* kart = nullptr;
         if (active && live && nextLocal < snapshot.localCount) {
@@ -267,12 +282,12 @@ void Update(const PADStatus* statuses) noexcept {
         }
         if (!IsDualSense(gamepad) || kart == nullptr || kart->finished) {
             if (state.owned || state.triggersTouched || state.rumbleTouched) {
-                Release(state);
+                Release(port, state, GameRumbleOnRelease::Restore);
             }
             continue;
         }
 
-        state.owned = true;
+        Acquire(port, state);
         const Output output = state.engine.Step(kart->frame, g_profile, state.gameRumble);
         SendTriggers(gamepad, state, DualSenseEffects::TriggerPayload(output.right, output.left));
         SendRumble(gamepad, state, rumbleAllowed ? MotorLevel(output.rumble.low) : 0,
@@ -280,23 +295,56 @@ void Update(const PADStatus* statuses) noexcept {
     }
 }
 
+} // namespace
+
+bool Enabled() noexcept {
+    return g_enabled.load(std::memory_order_relaxed);
+}
+
+void SetEnabled(bool enabled) noexcept {
+    g_enabled.store(enabled, std::memory_order_relaxed);
+    try {
+        RuntimeConfigFile::SetDualSenseHapticsEnabled(enabled);
+        if (enabled) {
+            WriteDefaultProfileIfMissing();
+        }
+    } catch (const std::exception& e) {
+        RT_LOGF(RT_TAG_HAPTICS, "could not save the setting: %s\n", e.what());
+    }
+}
+
+void Update(const PADStatus* statuses) noexcept {
+    if (statuses == nullptr) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    try {
+        UpdateLocked(statuses);
+    } catch (const std::exception& e) {
+        // Never take the game down for a rumble effect: free the controller and carry on.
+        if (!g_reportedError) {
+            g_reportedError = true;
+            RT_LOGF(RT_TAG_HAPTICS, "update failed, effects released: %s\n", e.what());
+        }
+        ReleaseAllLocked(GameRumbleOnRelease::Restore);
+    }
+}
+
 bool TakeGameRumble(int32_t chan, uint32_t command) noexcept {
-    if (chan < 0 || chan >= PAD_CHANMAX || !Enabled()) {
+    if (chan < 0 || chan >= PAD_CHANMAX) {
         return false;
     }
     std::lock_guard<std::mutex> lock(g_mutex);
     PortState& state = g_ports[static_cast<size_t>(chan)];
-    if (!state.owned) {
-        return false;
-    }
+    // Tracked even while not owned, so taking a port over mid-rumble keeps the game's state.
     state.gameRumble = command == PAD_MOTOR_RUMBLE;
-    return true;
+    return state.owned;
 }
 
 void ReleaseAll() noexcept {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_shutDown.store(true, std::memory_order_relaxed);
-    ReleaseAllLocked();
+    ReleaseAllLocked(GameRumbleOnRelease::Drop);
 }
 
 bool PortIsDualSense(uint32_t port) noexcept {
@@ -304,8 +352,15 @@ bool PortIsDualSense(uint32_t port) noexcept {
 }
 
 ProfileStatus Profile() noexcept {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    return {RuntimeConfigFile::PathToUtf8(g_profilePath.empty() ? ProfilePath() : g_profilePath), g_profileError};
+    try {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        if (g_statusPath.empty()) {
+            g_statusPath = RuntimeConfigFile::PathToUtf8(ProfilePath());
+        }
+        return {g_statusPath, g_statusError};
+    } catch (const std::exception&) {
+        return {};
+    }
 }
 
 } // namespace DualSenseHaptics

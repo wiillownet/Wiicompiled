@@ -177,8 +177,10 @@ request. The profile can set `game_rumble = "replace"` to drop the game's rumble
 of that switch.
 
 Everything else is untouched: non-DualSense pads, keyboard ports, Wii Remotes, menus, and the
-whole game when the toggle is off. When the module stops owning a port it stops its own rumble
-and the game's next motor command goes through normally.
+whole game when the toggle is off. The module tracks the game's last motor command on every
+port, owned or not. Taking a port over hard-stops the native motor once (the game's later STOP
+would otherwise be absorbed and leave it running). Handing a port back stops the custom rumble
+and, if the game's motor is still meant to run, re-sends the game's RUMBLE.
 
 ## 7. DualSense trigger effects through SDL
 

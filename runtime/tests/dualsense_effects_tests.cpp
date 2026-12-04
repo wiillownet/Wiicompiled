@@ -96,6 +96,9 @@ void TestProfileParsing() {
     Check(untouched.master == 0.25f, "failed parse leaves profile");
     Check(!ParseProfile("[drift\n", untouched, error), "syntax error fails");
     Check(!ParseProfile("[general]\ngame_rumble = \"loud\"\n", untouched, error), "bad enum fails");
+    Check(!ParseProfile("[general]\nmaster = nan\n", untouched, error), "nan is rejected");
+    Check(!ParseProfile("[surfaces]\ngrit = inf\n", untouched, error), "inf is rejected");
+    Check(untouched.master == 0.25f, "rejected value leaves profile");
 }
 
 void TestSurfaces() {
@@ -285,6 +288,25 @@ void TestEvents() {
         hit.hit = true;
         Output out = engine.Step(hit, profile, false);
         Check(out.rumble.low == 0.0f, "no event on the first frame after reset");
+    }
+    {
+        // More simultaneous pulses than storage: newest still plays, nothing allocates.
+        Profile longPulses = profile;
+        longPulses.events.hit = {{0.1f, 0.1f}, 600};
+        longPulses.events.landing = {{0.9f, 0.9f}, 600};
+        Engine engine;
+        KartFrame frame = Driving();
+        engine.Step(frame, longPulses, false);
+        for (int i = 0; i < 12; ++i) {
+            frame.hit = !frame.hit;
+            engine.Step(frame, longPulses, false);
+        }
+        KartFrame air = frame;
+        air.grounded = false;
+        air.airtime = 100;
+        engine.Step(air, longPulses, false);
+        Output out = engine.Step(frame, longPulses, false);
+        Check(out.rumble.low == 0.9f, "new pulse plays when storage is full");
     }
 }
 

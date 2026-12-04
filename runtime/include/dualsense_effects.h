@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace DualSenseEffects {
 
@@ -186,7 +185,10 @@ private:
     bool m_readyIsSmt = false;
     int m_recentBoostFrames = 0;
     uint32_t m_noise = 0x9E3779B9u;
-    std::vector<ActivePulse> m_pulses;
+    // Fixed storage: Step runs every frame on the guest thread and must not allocate.
+    static constexpr size_t kMaxPulses = 8;
+    std::array<ActivePulse, kMaxPulses> m_pulses{};
+    size_t m_pulseCount = 0;
 };
 
 } // namespace DualSenseEffects

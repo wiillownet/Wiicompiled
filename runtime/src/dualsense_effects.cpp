@@ -64,6 +64,26 @@ const toml::value* Find(const toml::value& table, std::string_view key) {
     return it == entries.end() ? nullptr : &it->second;
 }
 
+// TOML allows nan and inf. The runtime builds with -ffast-math, under which no floating-point
+// test for them is reliable, so look at the literal instead: the only TOML float literals
+// containing an 'n' or an 'i' are nan and inf (with an optional sign).
+bool IsNonFiniteLiteral(const toml::value& value) {
+    if (!value.is_floating()) {
+        return false;
+    }
+    const toml::source_location location = value.location();
+    if (!location.is_ok() || location.num_lines() == 0) {
+        return false;
+    }
+    const std::string& line = location.first_line();
+    const size_t begin = location.first_column_offset() > 0 ? location.first_column_offset() - 1 : 0;
+    if (begin >= line.size()) {
+        return false;
+    }
+    const std::string_view literal = std::string_view(line).substr(begin, location.length() + 1);
+    return literal.find_first_of("niNI") != std::string_view::npos;
+}
+
 void ReadFloat(const toml::value& table, std::string_view section, std::string_view key, float& out,
                float min, float max) {
     const toml::value* value = Find(table, key);
@@ -77,6 +97,9 @@ void ReadFloat(const toml::value& table, std::string_view section, std::string_v
         number = static_cast<double>(value->as_integer());
     } else {
         throw ProfileError(Where(section, key) + " must be a number");
+    }
+    if (IsNonFiniteLiteral(*value)) {
+        throw ProfileError(Where(section, key) + " must be a finite number");
     }
     out = std::clamp(static_cast<float>(number), min, max);
 }
@@ -370,14 +393,23 @@ void Engine::Reset() noexcept {
     m_readyFrames = 0;
     m_readyIsSmt = false;
     m_recentBoostFrames = 0;
-    m_pulses.clear();
+    m_pulseCount = 0;
 }
 
 void Engine::Start(const Pulse& pulse, float scale) {
     if (pulse.frames <= 0) {
         return;
     }
-    m_pulses.push_back({Scale(pulse.rumble, scale), pulse.frames, pulse.frames});
+    const ActivePulse started{Scale(pulse.rumble, scale), pulse.frames, pulse.frames};
+    if (m_pulseCount < kMaxPulses) {
+        m_pulses[m_pulseCount++] = started;
+        return;
+    }
+    // Full: replace the pulse closest to its end.
+    auto weakest = std::min_element(m_pulses.begin(), m_pulses.end(), [](const ActivePulse& a, const ActivePulse& b) {
+        return a.remaining < b.remaining;
+    });
+    *weakest = started;
 }
 
 // xorshift32: cheap, deterministic, and only ever used for output texture.
@@ -495,14 +527,16 @@ Output Engine::Step(const KartFrame& frame, const Profile& profile, bool gameRum
         rumble = Scale(base, speedScale * (1.0f - grit * Noise()));
     }
 
-    for (ActivePulse& pulse : m_pulses) {
+    size_t kept = 0;
+    for (size_t i = 0; i < m_pulseCount; ++i) {
+        ActivePulse& pulse = m_pulses[i];
         const float envelope = static_cast<float>(pulse.remaining) / static_cast<float>(pulse.frames);
         rumble = Max(rumble, Scale(pulse.rumble, envelope));
-        --pulse.remaining;
+        if (--pulse.remaining > 0) {
+            m_pulses[kept++] = pulse;
+        }
     }
-    m_pulses.erase(std::remove_if(m_pulses.begin(), m_pulses.end(),
-                                  [](const ActivePulse& pulse) { return pulse.remaining <= 0; }),
-                   m_pulses.end());
+    m_pulseCount = kept;
 
     if (gameRumble && profile.gameRumble == GameRumbleMode::Blend) {
         rumble = Max(rumble, {profile.gameRumbleScale, profile.gameRumbleScale});
