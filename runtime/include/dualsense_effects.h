@@ -122,8 +122,8 @@ struct Profile {
     struct Hd {
         bool enabled = true;
         float master = 0.6f;
-        HdVoice engineKart{"SE_VCL_CAR_KART_LOOP", HdMode::Textured, 0.6f};
-        HdVoice engineBike{"SE_VCL_BIKE_4ST_LOOP", HdMode::Textured, 0.6f};
+        HdVoice engineKart{"SE_VCL_CAR_KART_LOOP", HdMode::Textured, 0.2f};
+        HdVoice engineBike{"SE_VCL_BIKE_4ST_LOOP", HdMode::Textured, 0.2f};
         float enginePitchIdle = 0.6f; // engine pitch at a standstill
         float enginePitchTop = 1.4f;  // engine pitch at top speed
         HdVoice slipRoad{"SE_VCL_SLIP_ASPHALT"};

@@ -367,7 +367,7 @@ master = 0.6
 kart_sound = "SE_VCL_CAR_KART_LOOP"
 bike_sound = "SE_VCL_BIKE_4ST_LOOP"
 mode = "textured"
-strength = 0.6
+strength = 0.2
 pitch_idle = 0.6
 pitch_top = 1.4
 
