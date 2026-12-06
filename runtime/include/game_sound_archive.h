@@ -42,6 +42,9 @@ public:
     static Archive Open(ReadRange read);
 
     bool HasSound(std::string_view name) const;
+    // The name of sound `id` (its index in the archive, as the game's sound calls use), or
+    // empty if there is none.
+    std::string SoundName(uint32_t id) const;
     // Decodes the first wave a sequence sound plays. Throws ArchiveError.
     Wave Decode(std::string_view name) const;
 

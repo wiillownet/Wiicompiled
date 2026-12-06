@@ -317,6 +317,9 @@ void TestSyntheticArchive() {
         const Archive archive = Archive::Open(MemoryReader(data));
         Check(archive.HasSound("SE_TEST_SEQ"), "finds the sequence sound by name");
         Check(!archive.HasSound("SE_MISSING"), "an unknown name is not found");
+        Check(archive.SoundName(0) == "SE_TEST_SEQ" && archive.SoundName(1) == "SE_TEST_WAVE",
+              "sound ids map to names");
+        Check(archive.SoundName(2).empty(), "an id past the table has no name");
         const Wave wave = archive.Decode("SE_TEST_SEQ");
         Check(wave.sampleRate == 32000, "decoded the wave note 60 plays (wave 1, 32 kHz)");
         Check(wave.samples.size() == 4 && Near(wave.samples[1], 1.0f) && Near(wave.samples[2], -0.5f) &&

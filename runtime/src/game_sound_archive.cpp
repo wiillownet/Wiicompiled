@@ -414,6 +414,14 @@ bool Archive::HasSound(std::string_view name) const {
     return FindSound(name) >= 0;
 }
 
+std::string Archive::SoundName(uint32_t id) const {
+    if (id >= m_sounds.size() || m_sounds[id] == 0xFFFFFFFFu) {
+        return {};
+    }
+    const uint32_t stringId = U32(m_info, 8ull + m_sounds[id]);
+    return stringId < m_names.size() ? m_names[stringId] : std::string{};
+}
+
 Archive::Location Archive::FileLocation(uint32_t fileId) const {
     constexpr uint64_t kBase = 8;
     if (fileId >= m_files.size() || m_files[fileId] == 0xFFFFFFFFu) {
