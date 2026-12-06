@@ -178,7 +178,14 @@ can't reach alone.
 - [ ] Engine hum follows speed; nothing comes out of the controller speaker.
 - [ ] Drift: slip texture changes with the ground (road, dirt, ice); sparks join at blue and
       change at orange.
-- [ ] Boost panel, mushroom, ramp, mini-turbo, wall, landing and hits each play once.
+- [ ] Boost panel, mushroom, ramp, mini-turbo, wall, landing and hits each play once, in step
+      with the game's own sound.
+- [ ] Menus (USB): a short tick each time the cursor moves onto a button; no plain rumble on
+      top of it. Pause and results screens tick too.
+- [ ] Spiny Shell homing in: an alarm on the motors until it lands. An item coming at you (the
+      warning icon): a lighter alarm.
+- [ ] `[hd] game_events = false`: the one-shots come back from kart state (`[hd.boost]` and so on),
+      the menu tick and alarms stay.
 - [ ] Pause, F10, finish and toggle off silence the motors at once.
 - [ ] `[hd] enabled = false` in the profile: plain rumble back on save.
 - [ ] Set a sound name to something that does not exist: F10 names it as not usable, the

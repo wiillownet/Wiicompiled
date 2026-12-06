@@ -112,6 +112,14 @@ Decision: The trace from the entry above also wraps `SoundStartable::detail_Hold
 Reason: The Wii Remote's Spiny Shell warning is a held sound. Without this wrapper the trace attributed its speaker routing to whatever sound last used the same sound object.
 Revisit if: Held sounds start through yet another function.
 
+## 2026-12-06 — HD one-shots and menu haptics from the game's own signals
+Status: Accepted
+Confidence: Medium
+Decision: Narrows the 2026-12-03 "no game-function hooks" entry for HD haptics. The trace's wrappers on `ControllerHolder::RequestRumble`, `RequestRumbleByDuration` and `SoundStartable::detail_HoldSound` also feed a small signal queue while HD haptics are on: each game rumble request plays the sound the profile maps to its pattern number, the menu's timed rumble plays a menu tick, and the Wii Remote's held warnings (`SE_ITM_ALARM`, `SE_ITM_ALARM_VCL`) play while the game holds them. The wrappers stay chained and read-only. Continuous effects (engine, drift slip, sparks) and the triggers and rumble keep using state diffs from PADRead. The state-diff one-shots stay available with `[hd] game_events = false`. HD haptics now also run in menus on the wired DualSense, which then owns that pad's rumble.
+Reason: Traces showed the game's rumble requests mark each event exactly (pattern number per event kind) and cover menus, which state diffs cannot see. The Remote-only warnings are the game's own "in your hands" cues.
+Alternatives considered: Mirroring the game's sound starts directly (rejected for kart sounds: other karts' sounds start too, and only rumble requests are known to be the local player's). Keeping state diffs only (rejected by the user: no menu haptics, guessed timing).
+Revisit if: Split-screen needs per-player routing (rumble requests are not yet mapped to a port, so they go to the one HD pad), or the pattern numbers turn out to differ in Retro Rewind.
+
 # History
 
 ## 2026-12-03 — v1 scope: adaptive triggers and custom rumble through SDL

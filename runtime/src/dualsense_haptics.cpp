@@ -2,6 +2,7 @@
 
 #include "dualsense_effects.h"
 #include "dualsense_hd.h"
+#include "game_signals.h"
 #include "game_sound_archive.h"
 #include "host_file.h"
 #include "input_bindings.h"
@@ -101,12 +102,8 @@ public:
 
     void Request(const DualSenseEffects::Profile::Hd& hd, const std::filesystem::path& archivePath) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        for (const DualSenseHd::Voice* voice :
-             {&hd.engineKart, &hd.engineBike, &hd.slipRoad, &hd.slipLoose, &hd.slipOffroad, &hd.slipIce,
-              &hd.sparksBlue, &hd.sparksOrange, &hd.boost, &hd.rampBoost, &hd.miniTurbo, &hd.wall, &hd.landing,
-              &hd.hit}) {
-            const std::string& name = voice->sound;
-            if (!name.empty() && !m_waves.count(name) && !m_failed.count(name) && !m_inFlight.count(name)) {
+        for (const std::string& name : hd.SoundNames()) {
+            if (!m_waves.count(name) && !m_failed.count(name) && !m_inFlight.count(name)) {
                 m_pending.insert(name);
             }
         }
@@ -121,6 +118,13 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_waves.find(name);
         return it == m_waves.end() ? DualSenseHd::WavePtr{} : it->second;
+    }
+
+    // The archive's id for a loaded sound (the id the game's sound calls use), or -1.
+    int32_t Id(const std::string& name) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_ids.find(name);
+        return it == m_ids.end() ? -1 : it->second;
     }
 
     // Empty while all is well; otherwise what went wrong, for the settings menu.
@@ -175,7 +179,9 @@ private:
             for (const std::string& name : batch) {
                 DualSenseHd::WavePtr wave;
                 std::string error = archiveError;
+                int32_t id = -1;
                 if (archive) {
+                    id = archive->SoundId(name);
                     try {
                         wave = std::make_shared<const GameSoundArchive::Wave>(archive->Decode(name));
                     } catch (const std::exception& e) {
@@ -186,6 +192,7 @@ private:
                 m_inFlight.erase(name);
                 if (wave) {
                     m_waves[name] = std::move(wave);
+                    m_ids[name] = id;
                 } else {
                     m_failed.insert(name);
                     if (archive) {
@@ -198,6 +205,7 @@ private:
 
     std::mutex m_mutex;
     std::map<std::string, DualSenseHd::WavePtr> m_waves;
+    std::map<std::string, int32_t> m_ids;
     std::set<std::string> m_pending, m_inFlight, m_failed;
     std::string m_archiveError;
     bool m_running = false;
@@ -215,6 +223,7 @@ struct HdOutput {
     uint64_t retryAtNs = 0;
     std::string problem;
     std::string lastStatus;
+    std::array<int32_t, 2> watched{-2, -2}; // warning sound ids handed to GameSignals (-2: none yet)
     int requestedGeneration = -1;
     // Shared with the audio callback: only touched with the stream locked (SDL holds that
     // lock while the callback runs), or while no stream exists.
@@ -504,8 +513,23 @@ void ReleaseAllLocked(GameRumbleOnRelease gameRumble) {
         Release(port, g_ports[port], gameRumble);
     }
     CloseHd();
+    GameSignals::SetActive(false);
+    g_hd.watched = {-2, -2};
     g_hd.lastStatus.clear();
     PublishHdStatus({});
+}
+
+// Tells the signal wrappers which held sounds are the warnings, once their ids are known.
+void WatchWarnings() {
+    WaveBank& bank = WaveBank::Get();
+    const std::array<int32_t, 2> ids{bank.Id(g_profile.hd.alarm.sound), bank.Id(g_profile.hd.alarmItem.sound)};
+    if (ids == g_hd.watched) {
+        return;
+    }
+    g_hd.watched = ids;
+    const int32_t watch[GameSignals::kMaxWatched] = {ids[0], ids[1], -1, -1};
+    const uint32_t roles[GameSignals::kMaxWatched] = {DualSenseHd::kRoleAlarm, DualSenseHd::kRoleAlarmItem, 0, 0};
+    GameSignals::Watch(watch, roles);
 }
 
 // Asks for the profile's sounds once per profile change.
@@ -540,7 +564,11 @@ void UpdateLocked(const PADStatus* statuses) {
     const bool hdWanted = g_profile.hd.enabled && rumbleAllowed;
     if (hdWanted) {
         RequestHdSounds();
+        GameSignals::SetActive(true);
+        WatchWarnings();
     }
+    // The game's own signals since the last read; dropped if no pad plays HD this frame.
+    const std::vector<GameSignals::Signal> signals = GameSignals::Drain();
     bool hdPlayed = false;
     std::string hdStatus; // empty: keep the last one
 
@@ -559,7 +587,32 @@ void UpdateLocked(const PADStatus* statuses) {
         if (active) {
             ++nextLocal;
         }
-        if (!IsDualSense(gamepad) || kart == nullptr || kart->finished) {
+        const bool dualSense = IsDualSense(gamepad);
+        const bool wired = dualSense && SDL_GetGamepadConnectionState(gamepad) == SDL_JOYSTICK_CONNECTION_WIRED;
+        if (hdWanted && !hdPlayed && dualSense && !wired) {
+            hdStatus = "plug the DualSense in with a USB cable";
+        }
+        if (!dualSense || kart == nullptr || kart->finished) {
+            // Menus, pause and results: HD haptics on the first wired DualSense, which then owns
+            // its rumble so the game's menu rumble does not double the HD menu tick.
+            if (hdWanted && !hdPlayed && wired) {
+                if (OpenHd(SDL_GetGamepadID(gamepad))) {
+                    hdPlayed = true;
+                    hdStatus = "on";
+                    Acquire(port, state);
+                    state.engine.Reset();
+                    if (state.triggersTouched) {
+                        SendTriggers(gamepad, state, ReleasedPayload());
+                    }
+                    SendRumble(gamepad, state, 0, 0);
+                    WithMixer([&](DualSenseHd::Mixer& mixer) {
+                        DualSenseHd::Director::Quiet(mixer);
+                        g_hd.director.Signals(signals, g_profile, FindWave, mixer);
+                    });
+                    continue;
+                }
+                hdStatus = g_hd.problem;
+            }
             if (state.owned || state.triggersTouched || state.rumbleTouched) {
                 Release(port, state, GameRumbleOnRelease::Restore);
             }
@@ -572,14 +625,13 @@ void UpdateLocked(const PADStatus* statuses) {
 
         // HD haptics on the first wired DualSense in a race; the rest keep the plain rumble.
         bool hdHere = false;
-        if (hdWanted && !hdPlayed) {
-            if (SDL_GetGamepadConnectionState(gamepad) != SDL_JOYSTICK_CONNECTION_WIRED) {
-                hdStatus = "plug the DualSense in with a USB cable";
-            } else if (OpenHd(SDL_GetGamepadID(gamepad))) {
+        if (hdWanted && !hdPlayed && wired) {
+            if (OpenHd(SDL_GetGamepadID(gamepad))) {
                 hdHere = true;
                 hdStatus = "on";
                 WithMixer([&](DualSenseHd::Mixer& mixer) {
                     g_hd.director.Step(kart->frame, output, g_profile, FindWave, mixer);
+                    g_hd.director.Signals(signals, g_profile, FindWave, mixer);
                 });
             } else {
                 hdStatus = g_hd.problem;
@@ -596,12 +648,14 @@ void UpdateLocked(const PADStatus* statuses) {
 
     if (!hdWanted) {
         CloseHd();
+        GameSignals::SetActive(false);
+        g_hd.watched = {-2, -2};
         g_hd.lastStatus.clear();
         PublishHdStatus({});
         return;
     }
     if (!hdPlayed) {
-        // Between races the device stays open, silent, so the next race starts at once.
+        // With no wired DualSense the device stays open, silent, so HD resumes at once.
         WithMixer([](DualSenseHd::Mixer& mixer) { mixer.StopAll(); });
         g_hd.director.Reset();
     }
@@ -609,7 +663,7 @@ void UpdateLocked(const PADStatus* statuses) {
     if (!hdStatus.empty()) {
         lastStatus = hdStatus;
     } else if (lastStatus.empty()) {
-        lastStatus = g_hd.problem.empty() ? "ready, plays during races" : g_hd.problem;
+        lastStatus = g_hd.problem.empty() ? "ready" : g_hd.problem;
     }
     const std::string problem = WaveBank::Get().Problem();
     PublishHdStatus(problem.empty() ? lastStatus : lastStatus + " (" + problem + ")");

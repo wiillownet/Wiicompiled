@@ -264,6 +264,17 @@ are unchanged. The first wired DualSense gets HD; other pads keep the rumble. Th
 (boost panel, ramp, mushroom, mini-turbo and super mini-turbo release, hit, wall, landing)
 come from the same effect engine that drives the rumble, so both stay in step.
 
+**Game signals** (decisions.md, 2026-12-06). One-shots follow the game's own requests: the
+trace wrappers in `src/game_event_trace.cpp` also push to `GameSignals` (`include/game_signals.h`)
+while HD is on. `ControllerHolder::RequestRumble` gives a pattern number per event kind, mapped
+to a sound by `[hd.rumble]`; `RequestRumbleByDuration` is the menu's cursor rumble (`[hd.menu]`);
+`detail_HoldSound` of the Wii Remote's warnings (`SE_ITM_ALARM`, `SE_ITM_ALARM_VCL`) plays an
+alarm loop while held. A pattern the game repeats every frame (boost panels, Bullet Bill) does
+not restart its sound until it ends. In menus, pause and results the wired DualSense keeps HD
+on and owns its rumble, so the game's menu rumble does not double the tick. Rumble requests are
+not mapped to a port yet: in split-screen they all go to the one HD pad. Pattern meanings and
+the sound pairings came from event traces (`MKW_EVENT_TRACE`).
+
 Open: whether SDL's own rumble path can override the audio haptics on some firmware (the module
 sends no rumble while HD plays, apart from the one stop when it takes the port); drift direction
 is not in the kart snapshot, so sparks play on both motors.

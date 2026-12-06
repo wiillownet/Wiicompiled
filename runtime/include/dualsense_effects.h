@@ -8,7 +8,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace DualSenseEffects {
@@ -107,6 +109,9 @@ struct Profile {
         int landingMinAirFrames = 20;
     } events;
 
+    // Highest rumble pattern number [hd.rumble] accepts.
+    static constexpr int kMaxRumblePattern = 63;
+
     // HD haptics (DualSense over USB): game sound effects played on the two motors.
     enum class HdMode { Textured, Smooth };
     enum class HdSide { Both, Left, Right };
@@ -138,6 +143,18 @@ struct Profile {
         HdVoice wall{"SE_VCL_COL_CONCRETE"};
         HdVoice landing{"SE_VCL_JUMP_ACTION", HdMode::Smooth};
         HdVoice hit{"SE_VCL_COL_CAR"};
+
+        // One-shots from the game's own signals (game_signals.h). With game_events off, the
+        // boost to hit voices above play from kart state instead.
+        bool gameEvents = true;
+        HdVoice menu{"SE_UI_BTN_IN", HdMode::Textured, 0.8f};       // cursor onto a button
+        HdVoice alarm{"SE_ITM_ALARM", HdMode::Textured, 0.7f};      // Spiny Shell homing in
+        HdVoice alarmItem{"SE_ITM_ALARM_VCL", HdMode::Textured, 0.5f}; // an item coming at you
+        std::map<int, HdVoice> rumble = DefaultRumbleVoices();     // game rumble pattern -> voice
+
+        static std::map<int, HdVoice> DefaultRumbleVoices();
+        // Every sound name the profile uses, without duplicates or empty names.
+        std::vector<std::string> SoundNames() const;
     } hd;
 };
 

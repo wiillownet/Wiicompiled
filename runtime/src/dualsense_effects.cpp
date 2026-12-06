@@ -298,6 +298,32 @@ Profile ParseDocument(const toml::value& root) {
         ReadVoice(Section(hd, entry.key), "hd." + std::string(entry.key), *entry.voice, true);
     }
 
+    ReadBool(hd, "hd", "game_events", h.gameEvents);
+    ReadVoice(Section(hd, "menu"), "hd.menu", h.menu, true);
+    ReadVoice(Section(hd, "alarm"), "hd.alarm", h.alarm, true);
+    ReadVoice(Section(hd, "alarm_item"), "hd.alarm_item", h.alarmItem, true);
+    // [hd.rumble]: keys are the game's rumble pattern numbers; entries merge into the defaults.
+    for (const auto& [key, value] : Section(hd, "rumble").as_table()) {
+        int pattern = -1;
+        try {
+            size_t used = 0;
+            pattern = std::stoi(key, &used);
+            if (used != key.size()) {
+                pattern = -1;
+            }
+        } catch (const std::exception&) {
+            pattern = -1;
+        }
+        if (pattern < 0 || pattern > Profile::kMaxRumblePattern) {
+            throw ProfileError("hd.rumble keys must be pattern numbers 0 to " + std::to_string(Profile::kMaxRumblePattern) +
+                               ", not \"" + key + "\"");
+        }
+        if (!value.is_table()) {
+            throw ProfileError("hd.rumble." + key + " must be a table like { sound = \"SE_VCL_DASH\" }");
+        }
+        ReadVoice(value, "hd.rumble." + key, h.rumble[pattern], true);
+    }
+
     return profile;
 }
 
@@ -362,6 +388,8 @@ landing_min_air_frames = 20  # shorter hops land without a pulse
 [hd]
 enabled = true
 master = 0.6
+game_events = true           # one-shots follow the game's own rumble requests (see [hd.rumble]);
+                             # false: boost to hit below play from the kart's state instead
 
 [hd.engine]                  # plays the whole race; pitch follows speed
 kart_sound = "SE_VCL_CAR_KART_LOOP"
@@ -389,7 +417,7 @@ sound = "SE_VCL_DRIFT_HIBANA_RED"
 mode = "smooth"
 pitch = 0.7
 
-[hd.boost]                   # boost panels and mushrooms
+[hd.boost]                   # boost to hit: used only with game_events = false
 sound = "SE_VCL_DASH"
 [hd.ramp_boost]
 sound = "SE_VCL_DASHJ"
@@ -404,6 +432,42 @@ sound = "SE_VCL_JUMP_ACTION"
 mode = "smooth"
 [hd.hit]
 sound = "SE_VCL_COL_CAR"
+
+# Effects the game itself asks for (game_events = true in [hd]).
+[hd.menu]                    # moving onto a menu button
+sound = "SE_UI_BTN_IN"
+strength = 0.8
+[hd.alarm]                   # a Spiny Shell homing in on you (the Wii Remote's warning)
+sound = "SE_ITM_ALARM"
+strength = 0.7
+[hd.alarm_item]              # an item coming at you
+sound = "SE_ITM_ALARM_VCL"
+strength = 0.5
+
+# The game's rumble patterns, by number, and what plays for each. A pattern the game repeats
+# every frame plays its sound once and again only after it ends. Numbers not listed are
+# silent; add one with any sound. Meanings come from traces; "?" marks a guess.
+[hd.rumble]
+0 = { sound = "SE_VCL_COL_CAR", strength = 0.5 }                      # touching another kart
+1 = { sound = "SE_VCL_COL_CONCRETE", strength = 0.8 }                 # wall or object hit
+2 = { sound = "SE_VCL_JUMP_ACTION", mode = "smooth", strength = 0.5 } # landing ?
+3 = { sound = "SE_VCL_DASH", mode = "smooth" }                        # boosts: start, mushroom, trick, slipstream
+4 = { sound = "SE_VCL_DASHJ", mode = "smooth", strength = 0.8 }       # boost panel or ramp ?
+5 = { sound = "SE_VCL_DASH", mode = "smooth", strength = 0.6 }        # mini-turbo release
+9 = { sound = "SE_VCL_SPIN" }                                         # banana
+10 = { sound = "SE_VCL_SPIN" }                                        # POW, Goomba, fire
+11 = { sound = "SE_ITM_STAR_HIT" }                                    # shell or star knockback
+12 = { sound = "SE_ITM_STAR_HIT" }                                    # Bullet Bill hit
+15 = { sound = "SE_VCL_SPIN" }                                        # lightning
+19 = { sound = "SE_ITM_BOX_BRK", strength = 0.7 }                     # item box
+21 = { sound = "SE_ITM_THNDR_USE", mode = "smooth", strength = 0.8 }  # using lightning
+23 = { sound = "SE_ITM_STAR_HIT", strength = 0.8 }                    # explosion nearby
+24 = { sound = "SE_VCL_COL_CAR" }                                     # kart bump
+27 = { sound = "SE_ITM_BIG_KINOKO_USE", mode = "smooth" }             # Mega Mushroom
+28 = { sound = "SE_VCL_COL_CAR" }                                     # squashed by a kart
+34 = { sound = "SE_VCL_COL_CAR" }                                     # crushed (Thwomp, press, Mega)
+36 = { sound = "SE_ITM_STAR_HIT" }                                    # launched (Spiny Shell, bomb)
+40 = { sound = "SE_ITM_KILLER_OFF", mode = "smooth", strength = 0.8 } # Bullet Bill ends
 )";
 
 float Clamp01(float value) {
@@ -461,6 +525,50 @@ std::array<uint8_t, kEffectsPayloadSize> TriggerPayload(const TriggerEffect& rig
     std::copy(right.begin(), right.end(), payload.begin() + kRightTriggerOffset);
     std::copy(left.begin(), left.end(), payload.begin() + kLeftTriggerOffset);
     return payload;
+}
+
+std::map<int, Profile::HdVoice> Profile::Hd::DefaultRumbleVoices() {
+    using M = HdMode;
+    return {
+        {0, {"SE_VCL_COL_CAR", M::Textured, 0.5f}},
+        {1, {"SE_VCL_COL_CONCRETE", M::Textured, 0.8f}},
+        {2, {"SE_VCL_JUMP_ACTION", M::Smooth, 0.5f}},
+        {3, {"SE_VCL_DASH", M::Smooth, 1.0f}},
+        {4, {"SE_VCL_DASHJ", M::Smooth, 0.8f}},
+        {5, {"SE_VCL_DASH", M::Smooth, 0.6f}},
+        {9, {"SE_VCL_SPIN"}},
+        {10, {"SE_VCL_SPIN"}},
+        {11, {"SE_ITM_STAR_HIT"}},
+        {12, {"SE_ITM_STAR_HIT"}},
+        {15, {"SE_VCL_SPIN"}},
+        {19, {"SE_ITM_BOX_BRK", M::Textured, 0.7f}},
+        {21, {"SE_ITM_THNDR_USE", M::Smooth, 0.8f}},
+        {23, {"SE_ITM_STAR_HIT", M::Textured, 0.8f}},
+        {24, {"SE_VCL_COL_CAR"}},
+        {27, {"SE_ITM_BIG_KINOKO_USE", M::Smooth, 1.0f}},
+        {28, {"SE_VCL_COL_CAR"}},
+        {34, {"SE_VCL_COL_CAR"}},
+        {36, {"SE_ITM_STAR_HIT"}},
+        {40, {"SE_ITM_KILLER_OFF", M::Smooth, 0.8f}},
+    };
+}
+
+std::vector<std::string> Profile::Hd::SoundNames() const {
+    std::vector<std::string> names;
+    auto add = [&names](const HdVoice& voice) {
+        if (!voice.sound.empty() && std::find(names.begin(), names.end(), voice.sound) == names.end()) {
+            names.push_back(voice.sound);
+        }
+    };
+    for (const HdVoice* voice : {&engineKart, &engineBike, &slipRoad, &slipLoose, &slipOffroad, &slipIce, &sparksBlue,
+                                 &sparksOrange, &boost, &rampBoost, &miniTurbo, &wall, &landing, &hit, &menu, &alarm,
+                                 &alarmItem}) {
+        add(*voice);
+    }
+    for (const auto& entry : rumble) {
+        add(entry.second);
+    }
+    return names;
 }
 
 bool ParseProfile(std::string_view text, Profile& profile, std::string& error) {

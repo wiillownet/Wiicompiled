@@ -106,7 +106,8 @@ void TestLoopGlideAndFade() {
 
 void TestDirector() {
     std::map<std::string, WavePtr> waves;
-    const Profile profile;
+    Profile profile;
+    profile.hd.gameEvents = false; // this test covers the kart-state one-shots
     for (const Voice* v : {&profile.hd.engineKart, &profile.hd.slipRoad, &profile.hd.slipIce, &profile.hd.sparksBlue,
                            &profile.hd.sparksOrange, &profile.hd.boost, &profile.hd.wall}) {
         waves[v->sound] = Sine(0.2f);
@@ -156,6 +157,56 @@ void TestDirector() {
     frame.isBike = true;
     director.Step(frame, Output{}, profile, lookup, mixer);
     Check(mixer.LoopTarget(Mixer::kEngine) == 0.0f, "a bike with no loaded engine sound fades the engine out");
+
+    Mixer quiet;
+    Director gameDriven;
+    const Profile defaults; // game_events on
+    gameDriven.Step(frame, events, defaults, lookup, quiet);
+    Check(quiet.ActiveOneShots() == 0, "with game events on, kart-state events play nothing");
+}
+
+void TestSignals() {
+    std::map<std::string, WavePtr> waves;
+    const Profile profile;
+    for (const std::string& name : profile.hd.SoundNames()) {
+        waves[name] = Sine(0.2f);
+    }
+    const WaveLookup lookup = [&waves](const std::string& name) {
+        const auto it = waves.find(name);
+        return it == waves.end() ? WavePtr{} : it->second;
+    };
+    using GameSignals::Kind;
+    Mixer mixer;
+    Director director;
+    director.Signals({{Kind::Rumble, 3}, {Kind::Rumble, 19}}, profile, lookup, mixer);
+    Check(mixer.ActiveOneShots() == 2, "mapped rumble patterns each start a one-shot");
+    director.Signals({{Kind::Rumble, 3}}, profile, lookup, mixer);
+    Check(mixer.ActiveOneShots() == 2, "a pattern repeated while its sound plays does not restart it");
+    director.Signals({{Kind::Rumble, 6}}, profile, lookup, mixer);
+    Check(mixer.ActiveOneShots() == 2, "an unmapped pattern is silent");
+    director.Signals({{Kind::MenuRumble, 3}}, profile, lookup, mixer);
+    Check(mixer.ActiveOneShots() == 3, "the menu rumble plays the menu tick");
+    RenderFor(mixer, 0.3f);
+    director.Signals({{Kind::Rumble, 3}}, profile, lookup, mixer);
+    Check(mixer.ActiveOneShots() == 1, "a pattern plays again once its sound has ended");
+
+    director.Signals({{Kind::HeldSound, kRoleAlarmItem}}, profile, lookup, mixer);
+    Check(mixer.LoopTarget(Mixer::kAlarm) > 0.0f && mixer.LoopWave(Mixer::kAlarm) == waves["SE_ITM_ALARM_VCL"],
+          "a held item warning plays its loop");
+    director.Signals({{Kind::HeldSound, kRoleAlarmItem}, {Kind::HeldSound, kRoleAlarm}}, profile, lookup, mixer);
+    Check(mixer.LoopWave(Mixer::kAlarm) == waves["SE_ITM_ALARM"], "the Spiny Shell warning wins");
+    for (int i = 0; i < 10; ++i) {
+        director.Signals({}, profile, lookup, mixer);
+    }
+    Check(mixer.LoopTarget(Mixer::kAlarm) == 0.0f, "the warning fades once the game stops holding it");
+
+    Profile stateDriven;
+    stateDriven.hd.gameEvents = false;
+    Mixer other;
+    director.Signals({{Kind::Rumble, 3}}, stateDriven, lookup, other);
+    Check(other.ActiveOneShots() == 0, "with game events off, rumble requests play nothing");
+    director.Signals({{Kind::MenuRumble, 3}}, stateDriven, lookup, other);
+    Check(other.ActiveOneShots() == 1, "the menu tick plays either way");
 }
 
 void TestEngineEvents() {
@@ -213,6 +264,24 @@ strength = 5.0
     Check(std::fabs(profile.hd.boost.strength - 2.0f) < 1e-6f, "strength is clamped to 2");
     Check(profile.hd.wall.sound == "SE_VCL_COL_CONCRETE", "untouched effects keep their defaults");
 
+    Profile rumble;
+    Check(DualSenseEffects::ParseProfile("[hd]\ngame_events = false\n[hd.rumble]\n3 = { sound = \"SE_X\", strength = 0.5 }\n"
+                                         "50 = { sound = \"SE_Y\" }\n19 = { sound = \"\" }\n[hd.menu]\nsound = \"SE_M\"\n",
+                                         rumble, error),
+          "an [hd.rumble] table parses: " + error);
+    Check(!rumble.hd.gameEvents, "game_events is read");
+    Check(rumble.hd.rumble[3].sound == "SE_X" && std::fabs(rumble.hd.rumble[3].strength - 0.5f) < 1e-6f &&
+              rumble.hd.rumble[3].mode == Profile::HdMode::Smooth,
+          "a pattern entry overrides only the keys it names");
+    Check(rumble.hd.rumble[50].sound == "SE_Y", "a new pattern number can be added");
+    Check(rumble.hd.rumble[19].sound.empty(), "an empty sound silences a pattern");
+    Check(rumble.hd.rumble[5].sound == "SE_VCL_DASH", "patterns not named keep their defaults");
+    Check(rumble.hd.menu.sound == "SE_M", "the menu sound is read");
+    Profile badKey;
+    Check(!DualSenseEffects::ParseProfile("[hd.rumble]\nboost = { sound = \"SE_X\" }\n", badKey, error) &&
+              error.find("hd.rumble") != std::string::npos,
+          "a rumble key that is not a pattern number is an error");
+
     Profile unchanged;
     Check(!DualSenseEffects::ParseProfile("[hd.wall]\nmode = \"loud\"\n", unchanged, error), "a bad mode is an error");
     Check(error.find("hd.wall.mode") != std::string::npos, "the error names the key");
@@ -227,6 +296,17 @@ strength = 5.0
               std::fabs(defaults.hd.miniTurbo.strength - builtIn.hd.miniTurbo.strength) < 1e-6f &&
               defaults.hd.engineKart.sound == builtIn.hd.engineKart.sound,
           "the default profile text matches the built-in defaults");
+    bool rumbleMatches = defaults.hd.rumble.size() == builtIn.hd.rumble.size();
+    for (const auto& [pattern, voice] : builtIn.hd.rumble) {
+        const auto it = defaults.hd.rumble.find(pattern);
+        rumbleMatches = rumbleMatches && it != defaults.hd.rumble.end() && it->second.sound == voice.sound &&
+                        it->second.mode == voice.mode && std::fabs(it->second.strength - voice.strength) < 1e-6f;
+    }
+    Check(rumbleMatches, "the default [hd.rumble] table matches the built-in patterns");
+    Check(defaults.hd.menu.sound == builtIn.hd.menu.sound &&
+              std::fabs(defaults.hd.alarm.strength - builtIn.hd.alarm.strength) < 1e-6f &&
+              defaults.hd.alarmItem.sound == builtIn.hd.alarmItem.sound && defaults.hd.gameEvents,
+          "the default menu and warning entries match the built-in ones");
 }
 
 } // namespace
@@ -236,6 +316,7 @@ int main() {
     TestSmoothMode();
     TestLoopGlideAndFade();
     TestDirector();
+    TestSignals();
     TestEngineEvents();
     TestProfileParsing();
     if (g_failures != 0) {

@@ -62,8 +62,12 @@ void Mixer::SetLoop(Loop slot, const WavePtr& wave, const Voice& voice, float le
     player.step = static_cast<double>(std::max(pitch, 0.05f)) * wave->sampleRate / kSampleRate;
 }
 
-void Mixer::Trigger(const WavePtr& wave, const Voice& voice, float level) {
+void Mixer::Trigger(const WavePtr& wave, const Voice& voice, float level, int key) {
     if (!wave || wave->samples.empty() || level <= 0.0f) {
+        return;
+    }
+    if (key != 0 && std::any_of(m_shots.begin(), m_shots.end(),
+                                [key](const Player& shot) { return shot.wave && shot.key == key; })) {
         return;
     }
     // A free slot, or else the one nearest its end.
@@ -81,6 +85,7 @@ void Mixer::Trigger(const WavePtr& wave, const Voice& voice, float level) {
         }
     }
     Start(*slot, wave, voice, false);
+    slot->key = key;
     slot->level = slot->target = level;
     slot->step = static_cast<double>(voice.pitch) * wave->sampleRate / kSampleRate;
 }
@@ -192,6 +197,10 @@ void Director::Step(const KartFrame& frame, const Output& output, const Profile&
     mixer.SetLoop(Mixer::kSparks, wave(sparks), sparks, frame.driftState != 0 && (blue || orange) ? 1.0f : 0.0f,
                   sparks.pitch);
 
+    if (hd.gameEvents) {
+        m_hasPrevious = true;
+        return; // one-shots come from the game's own signals instead
+    }
     using namespace DualSenseEffects;
     if (output.events & (kEventBoostPanel | kEventMushroom)) {
         mixer.Trigger(wave(hd.boost), hd.boost, 1.0f);
@@ -212,6 +221,49 @@ void Director::Step(const KartFrame& frame, const Output& output, const Profile&
         mixer.Trigger(wave(hd.hit), hd.hit, 1.0f);
     }
     m_hasPrevious = true;
+}
+
+void Director::Signals(const std::vector<GameSignals::Signal>& signals, const Profile& profile,
+                       const WaveLookup& lookup, Mixer& mixer) {
+    const Profile::Hd& hd = profile.hd;
+    mixer.SetMaster(hd.master);
+    auto wave = [&lookup](const Voice& voice) { return voice.sound.empty() ? WavePtr{} : lookup(voice.sound); };
+    constexpr int kMenuKey = 1000;
+    m_alarmFrames = std::max(m_alarmFrames - 1, 0);
+    m_alarmItemFrames = std::max(m_alarmItemFrames - 1, 0);
+    for (const GameSignals::Signal& signal : signals) {
+        switch (signal.kind) {
+        case GameSignals::Kind::Rumble:
+            if (hd.gameEvents) {
+                const auto it = hd.rumble.find(static_cast<int>(signal.value));
+                if (it != hd.rumble.end()) {
+                    mixer.Trigger(wave(it->second), it->second, 1.0f, static_cast<int>(signal.value) + 1);
+                }
+            }
+            break;
+        case GameSignals::Kind::MenuRumble:
+            mixer.Trigger(wave(hd.menu), hd.menu, 1.0f, kMenuKey);
+            break;
+        case GameSignals::Kind::HeldSound:
+            if (signal.value == kRoleAlarm) {
+                m_alarmFrames = kHoldFrames;
+            } else if (signal.value == kRoleAlarmItem) {
+                m_alarmItemFrames = kHoldFrames;
+            }
+            break;
+        }
+    }
+    // The Spiny Shell warning wins over the item warning.
+    const Voice& alarm = m_alarmFrames > 0 ? hd.alarm : hd.alarmItem;
+    const bool alarmOn = m_alarmFrames > 0 || m_alarmItemFrames > 0;
+    mixer.SetLoop(Mixer::kAlarm, wave(alarm), alarm, alarmOn ? 1.0f : 0.0f, alarm.pitch);
+}
+
+void Director::Quiet(Mixer& mixer) {
+    const Voice none;
+    for (Mixer::Loop slot : {Mixer::kEngine, Mixer::kSlip, Mixer::kSparks}) {
+        mixer.SetLoop(slot, nullptr, none, 0.0f, 1.0f);
+    }
 }
 
 } // namespace DualSenseHd
