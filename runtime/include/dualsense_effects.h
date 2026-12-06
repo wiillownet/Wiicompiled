@@ -106,6 +106,39 @@ struct Profile {
         float wallFullSpeed = 80.0f;
         int landingMinAirFrames = 20;
     } events;
+
+    // HD haptics (DualSense over USB): game sound effects played on the two motors.
+    enum class HdMode { Textured, Smooth };
+    enum class HdSide { Both, Left, Right };
+    struct HdVoice {
+        std::string sound;      // a sequence sound in revo_kart.brsar; empty turns it off
+        HdMode mode = HdMode::Textured;
+        float strength = 1.0f;  // 0..2
+        float pitch = 1.0f;     // playback rate, 0.1..4
+        float cutoff = 300.0f;  // textured: low-pass in Hz
+        float carrier = 80.0f;  // smooth: tone in Hz
+        HdSide side = HdSide::Both;
+    };
+    struct Hd {
+        bool enabled = true;
+        float master = 0.6f;
+        HdVoice engineKart{"SE_VCL_CAR_KART_LOOP", HdMode::Textured, 0.6f};
+        HdVoice engineBike{"SE_VCL_BIKE_4ST_LOOP", HdMode::Textured, 0.6f};
+        float enginePitchIdle = 0.6f; // engine pitch at a standstill
+        float enginePitchTop = 1.4f;  // engine pitch at top speed
+        HdVoice slipRoad{"SE_VCL_SLIP_ASPHALT"};
+        HdVoice slipLoose{"SE_VCL_SLIP_DIRT"};
+        HdVoice slipOffroad{"SE_VCL_SLIP_DIRT"};
+        HdVoice slipIce{"SE_VCL_SLIP_ICE"};
+        HdVoice sparksBlue{"SE_VCL_DRIFT_HIBANA_BLUE", HdMode::Smooth, 1.0f, 0.7f};
+        HdVoice sparksOrange{"SE_VCL_DRIFT_HIBANA_RED", HdMode::Smooth, 1.0f, 0.7f};
+        HdVoice boost{"SE_VCL_DASH"};
+        HdVoice rampBoost{"SE_VCL_DASHJ", HdMode::Smooth};
+        HdVoice miniTurbo{"SE_VCL_DASH", HdMode::Textured, 0.6f};
+        HdVoice wall{"SE_VCL_COL_CONCRETE"};
+        HdVoice landing{"SE_VCL_JUMP_ACTION", HdMode::Smooth};
+        HdVoice hit{"SE_VCL_COL_CAR"};
+    } hd;
 };
 
 // Parses a profile. Keys left out keep the defaults; out-of-range values are clamped.
@@ -149,10 +182,24 @@ struct KartFrame {
     uint32_t airtime = 0;
 };
 
+// Events Step found this frame, for HD haptics.
+enum Event : uint32_t {
+    kEventBoostPanel = 1u << 0,
+    kEventBoostRamp = 1u << 1,
+    kEventMushroom = 1u << 2,
+    kEventMtRelease = 1u << 3,
+    kEventSmtRelease = 1u << 4,
+    kEventHit = 1u << 5,
+    kEventWall = 1u << 6,
+    kEventLanding = 1u << 7,
+};
+
 struct Output {
     TriggerEffect right = Off();
     TriggerEffect left = Off();
     Rumble rumble;
+    uint32_t events = 0;    // Event bits
+    float wallScale = 0.0f; // 0..1 by impact speed when kEventWall is set
 };
 
 enum class Surface { Road, Loose, Offroad, HeavyOffroad, Ice, Boost };

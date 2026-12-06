@@ -158,6 +158,36 @@ void ReadPulse(const toml::value& table, std::string_view section, std::string_v
     }
 }
 
+void ReadVoice(const toml::value& table, const std::string& section, Profile::HdVoice& voice, bool withSound) {
+    if (withSound && Find(table, "sound") != nullptr) {
+        voice.sound = ReadString(table, section, "sound");
+    }
+    if (const std::string mode = ReadString(table, section, "mode"); !mode.empty()) {
+        if (mode == "textured") {
+            voice.mode = Profile::HdMode::Textured;
+        } else if (mode == "smooth") {
+            voice.mode = Profile::HdMode::Smooth;
+        } else {
+            throw ProfileError(section + ".mode must be \"textured\" or \"smooth\"");
+        }
+    }
+    if (const std::string side = ReadString(table, section, "side"); !side.empty()) {
+        if (side == "both") {
+            voice.side = Profile::HdSide::Both;
+        } else if (side == "left") {
+            voice.side = Profile::HdSide::Left;
+        } else if (side == "right") {
+            voice.side = Profile::HdSide::Right;
+        } else {
+            throw ProfileError(section + ".side must be \"both\", \"left\" or \"right\"");
+        }
+    }
+    ReadFloat(table, section, "strength", voice.strength, 0.0f, 2.0f);
+    ReadFloat(table, section, "pitch", voice.pitch, 0.1f, 4.0f);
+    ReadFloat(table, section, "cutoff", voice.cutoff, 10.0f, 2000.0f);
+    ReadFloat(table, section, "carrier", voice.carrier, 10.0f, 500.0f);
+}
+
 const toml::value& Section(const toml::value& root, std::string_view name) {
     static const toml::value empty = toml::table{};
     const toml::value* value = Find(root, name);
@@ -237,6 +267,37 @@ Profile ParseDocument(const toml::value& root) {
     e.wallFullSpeed = std::max(e.wallFullSpeed, e.wallMinSpeed + 1.0f);
     ReadInt(events, "events", "landing_min_air_frames", e.landingMinAirFrames, 0, 6000);
 
+    const toml::value& hd = Section(root, "hd");
+    Profile::Hd& h = profile.hd;
+    ReadBool(hd, "hd", "enabled", h.enabled);
+    ReadFloat(hd, "hd", "master", h.master, 0.0f, 2.0f);
+    const toml::value& engine = Section(hd, "engine");
+    if (Find(engine, "kart_sound") != nullptr) {
+        h.engineKart.sound = ReadString(engine, "hd.engine", "kart_sound");
+    }
+    if (Find(engine, "bike_sound") != nullptr) {
+        h.engineBike.sound = ReadString(engine, "hd.engine", "bike_sound");
+    }
+    // The rest of [hd.engine] applies to both engine sounds.
+    Profile::HdVoice engineSettings = h.engineKart;
+    ReadVoice(engine, "hd.engine", engineSettings, false);
+    for (Profile::HdVoice* voice : {&h.engineKart, &h.engineBike}) {
+        const std::string sound = voice->sound;
+        *voice = engineSettings;
+        voice->sound = sound;
+    }
+    ReadFloat(engine, "hd.engine", "pitch_idle", h.enginePitchIdle, 0.1f, 4.0f);
+    ReadFloat(engine, "hd.engine", "pitch_top", h.enginePitchTop, 0.1f, 4.0f);
+    const struct { const char* key; Profile::HdVoice* voice; } voices[] = {
+        {"slip_road", &h.slipRoad}, {"slip_loose", &h.slipLoose}, {"slip_offroad", &h.slipOffroad},
+        {"slip_ice", &h.slipIce}, {"sparks_blue", &h.sparksBlue}, {"sparks_orange", &h.sparksOrange},
+        {"boost", &h.boost}, {"ramp_boost", &h.rampBoost}, {"mini_turbo", &h.miniTurbo},
+        {"wall", &h.wall}, {"landing", &h.landing}, {"hit", &h.hit},
+    };
+    for (const auto& entry : voices) {
+        ReadVoice(Section(hd, entry.key), "hd." + std::string(entry.key), *entry.voice, true);
+    }
+
     return profile;
 }
 
@@ -289,6 +350,60 @@ mushroom_surge_ratio = 1.12  # speed above top speed that counts as a boost
 wall_min_speed = 25.0        # slower wall touches stay silent
 wall_full_speed = 80.0       # wall bumps at this speed get the full pulse
 landing_min_air_frames = 20  # shorter hops land without a pulse
+
+# HD haptics: with the DualSense on USB, the game's own sound effects play on its two
+# motors instead of the rumble above. They are read from your game files at startup.
+#   sound     a sound name from the game (empty "" turns the effect off)
+#   mode      "textured" feels the sound itself, "smooth" plays only its loudness as a buzz
+#   strength  0.0 to 2.0     pitch  playback speed, 0.5 is an octave down
+#   cutoff    textured: higher keeps more detail (Hz)
+#   carrier   smooth: the buzz tone, lower is deeper (Hz)
+#   side      "both", "left" or "right"
+[hd]
+enabled = true
+master = 0.6
+
+[hd.engine]                  # plays the whole race; pitch follows speed
+kart_sound = "SE_VCL_CAR_KART_LOOP"
+bike_sound = "SE_VCL_BIKE_4ST_LOOP"
+mode = "textured"
+strength = 0.6
+pitch_idle = 0.6
+pitch_top = 1.4
+
+[hd.slip_road]               # while drifting, by ground type
+sound = "SE_VCL_SLIP_ASPHALT"
+[hd.slip_loose]
+sound = "SE_VCL_SLIP_DIRT"
+[hd.slip_offroad]
+sound = "SE_VCL_SLIP_DIRT"
+[hd.slip_ice]
+sound = "SE_VCL_SLIP_ICE"
+
+[hd.sparks_blue]             # while a mini-turbo is charged
+sound = "SE_VCL_DRIFT_HIBANA_BLUE"
+mode = "smooth"
+pitch = 0.7
+[hd.sparks_orange]
+sound = "SE_VCL_DRIFT_HIBANA_RED"
+mode = "smooth"
+pitch = 0.7
+
+[hd.boost]                   # boost panels and mushrooms
+sound = "SE_VCL_DASH"
+[hd.ramp_boost]
+sound = "SE_VCL_DASHJ"
+mode = "smooth"
+[hd.mini_turbo]
+sound = "SE_VCL_DASH"
+strength = 0.6
+[hd.wall]
+sound = "SE_VCL_COL_CONCRETE"
+[hd.landing]
+sound = "SE_VCL_JUMP_ACTION"
+mode = "smooth"
+[hd.hit]
+sound = "SE_VCL_COL_CAR"
 )";
 
 float Clamp01(float value) {
@@ -447,44 +562,52 @@ Output Engine::Step(const KartFrame& frame, const Profile& profile, bool gameRum
         --m_recentBoostFrames;
     }
 
+    Output output;
     if (m_hasPrevious) {
         const KartFrame& previous = m_previous;
         if (previous.driftState != 0 && !drifting) {
             if (!previous.isBike && previous.smtCharge >= drift.smtThreshold) {
                 Start(events.smtRelease);
+                output.events |= kEventSmtRelease;
                 m_recentBoostFrames = kBoostCooldownFrames;
             } else if (previous.mtCharge >= drift.mtThreshold) {
                 Start(events.mtRelease);
+                output.events |= kEventMtRelease;
                 m_recentBoostFrames = kBoostCooldownFrames;
             }
         }
         if (OnBoost(frame) && !OnBoost(previous)) {
             Start(events.boostPanel);
+            output.events |= (frame.surfaceFlags & kSurfaceBoostRamp) != 0 ? kEventBoostRamp : kEventBoostPanel;
             m_recentBoostFrames = kBoostCooldownFrames;
         }
         if (frame.speedRatio >= events.mushroomSurgeRatio && previous.speedRatio < events.mushroomSurgeRatio &&
             m_recentBoostFrames == 0) {
             Start(events.mushroom);
+            output.events |= kEventMushroom;
             m_recentBoostFrames = kBoostCooldownFrames;
         }
         if (frame.hit && !previous.hit) {
             Start(events.hit);
+            output.events |= kEventHit;
         }
         const bool wall = (frame.surfaceFlags & kSurfaceWall) != 0;
         const bool wasWall = (previous.surfaceFlags & kSurfaceWall) != 0;
         const float impactSpeed = std::max(std::fabs(frame.speed), std::fabs(previous.speed));
         if (wall && !wasWall && impactSpeed >= events.wallMinSpeed) {
-            Start(events.wall, Clamp01(impactSpeed / events.wallFullSpeed));
+            output.wallScale = Clamp01(impactSpeed / events.wallFullSpeed);
+            Start(events.wall, output.wallScale);
+            output.events |= kEventWall;
         }
         if (frame.grounded && !previous.grounded &&
             previous.airtime >= static_cast<uint32_t>(events.landingMinAirFrames)) {
             Start(events.landing);
+            output.events |= kEventLanding;
         }
     }
     m_previous = frame;
     m_hasPrevious = true;
 
-    Output output;
 
     TriggerEffect driftEffect = Off();
     if (drift.enabled) {
