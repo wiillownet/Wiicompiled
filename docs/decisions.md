@@ -97,6 +97,14 @@ Reason: In a blind-ish tour on hardware the user preferred the game's own sounds
 Alternatives considered: Live tap of the game's voices in the AX mixer (rejected by the user: needs a hook in ax_mix.cpp and voice identification). An offline ripping step that writes WAVs (rejected: extra setup, derived audio on disk). Synthesized waveforms (rejected: did not match the game's feel).
 Revisit if: Effects driven by state diffs drift out of sync with the game's audio, or Retro Rewind's sound replacements are not picked up.
 
+## 2026-12-06 — Trace-only exception to "no game-function hooks"
+Status: Accepted
+Confidence: Medium
+Decision: An event trace may wrap game functions to log what the game does: sound starts (`SoundStartable::detail_StartSound`), Wii Remote speaker routing (`BasicSound::SetOutputLine`, `SetRemoteOutVolume`) and rumble requests (`ControllerHolder::RequestRumble`, `RequestRumbleByDuration`). Every wrapper registers with `REGISTER_NATIVE_WRAPPER_AS` and calls through with `MKW_GUEST_NEXT`, so a Retro Rewind overlay at the same address still runs. Wrappers only read: arguments, return values and the guest call stack. The trace is off unless the `MKW_EVENT_TRACE` environment variable is set and then writes a CSV to the user data folder. The 2026-12-03 entry still holds for the effects themselves: they run from PADRead and state diffs.
+Reason: The user wants every event that rumbles the Wii Remote or plays a sound on its speaker, paired with the full-quality sound the game starts beside it, to design DualSense effects from. Rumble call sites could be listed statically, but speaker routing is only reached through function pointers, so only a runtime trace can list it.
+Alternatives considered: Static scan of the translated code only (kept for rumble, cannot cover the speaker). Listening in Dolphin with speaker emulation (manual, and gives no sound ids).
+Revisit if: The effects themselves should be driven by these hooks (a separate decision), or a wrapper measurably slows the game with the trace off.
+
 # History
 
 ## 2026-12-03 — v1 scope: adaptive triggers and custom rumble through SDL

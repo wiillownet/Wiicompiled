@@ -212,7 +212,29 @@ finish with a different time.
 
 Any time difference or visible desync is a bug: send it to me with the log.
 
-## 6. Logs and what to send
+## 6. Event trace (research)
+
+Logs every sound the game starts, every Wii Remote speaker routing and every rumble request,
+with the game functions that called them, to
+`D:\Developer\WiiCompiled-haptics\UserData\EventTrace\trace_<time>.csv`. Off unless the
+environment variable is set for that launch:
+
+```powershell
+$env:MKW_EVENT_TRACE = '1'; & D:\Developer\WiiCompiled-haptics\Base\WiiCompiled.exe
+```
+
+The log gets an `event trace: writing ...` line. Run `Remove-Item Env:MKW_EVENT_TRACE` (or open
+a new PowerShell window) to launch without it again. Play the menus (move between options,
+confirm, go back) and a few races with item hits, walls and boosts, then summarize:
+
+```powershell
+python D:\Developer\WiiCompiled-haptics\hdtest\trace_report.py (Get-ChildItem D:\Developer\WiiCompiled-haptics\UserData\EventTrace\*.csv | Sort-Object LastWriteTime | Select-Object -Last 1).FullName D:\Developer\Wiicompiled\projects\mkwii\MAP.txt
+```
+
+The report lands next to the trace as `trace_<time>_report.md`. Trace and report name game
+sounds and functions only; they stay local.
+
+## 7. Logs and what to send
 
 Logs go to `D:\Developer\WiiCompiled-haptics\UserData\Logs\<base|retro_rewind>_<time>_pid<pid>\`
 (older than four days are pruned). The module's lines start with `[haptics]`:

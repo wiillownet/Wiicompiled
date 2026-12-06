@@ -320,6 +320,12 @@ target_compile_features(mkw_game_sound_archive_tests PRIVATE cxx_std_17)
 target_compile_options(mkw_game_sound_archive_tests PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffast-math>)
 add_test(NAME mkw_game_sound_archive_tests COMMAND mkw_game_sound_archive_tests)
 
+add_executable(mkw_game_event_trace_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/game_event_trace_tests.cpp")
+target_include_directories(mkw_game_event_trace_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_compile_features(mkw_game_event_trace_tests PRIVATE cxx_std_17)
+add_test(NAME mkw_game_event_trace_tests COMMAND mkw_game_event_trace_tests)
+
 add_executable(mkw_dualsense_hd_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/dualsense_hd_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/dualsense_hd.cpp"
