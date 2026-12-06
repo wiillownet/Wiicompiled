@@ -71,12 +71,18 @@ public:
         m_file.flush();
     }
 
-    void RememberSound(uint32_t sound, uint32_t id) {
+    // Returns true when `sound` was not already known as `id`.
+    bool RememberSound(uint32_t sound, uint32_t id) {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_soundIds.size() > 8192) {
             m_soundIds.clear();
         }
-        m_soundIds[sound] = id;
+        const auto [it, inserted] = m_soundIds.try_emplace(sound, id);
+        if (!inserted && it->second == id) {
+            return false;
+        }
+        it->second = id;
+        return true;
     }
 
     int64_t SoundId(uint32_t sound) {
@@ -184,6 +190,38 @@ extern "C" void EventTrace_StartSound_800a3e80(CpuContext* ctx) {
     Writer::Get().Row("sound_start", id, std::to_string(result), GameEventTrace::Hex(sound), "", chain);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x800A3E80, EventTrace_StartSound_800a3e80, "EventTrace_StartSound_800a3e80");
+
+// nw4r::snd::SoundStartable::detail_HoldSound(SoundHandle* r4, u32 soundId r5, StartInfo* r6).
+// Called every frame for as long as a held sound should keep playing (warnings, loops), so a
+// row is written only when the handle starts holding a new sound.
+extern "C" void EventTrace_HoldSound_800a3f90(CpuContext* ctx) {
+    if (!GameEventTrace::g_enabled) {
+        MKW_GUEST_NEXT(800A3F90)(ctx);
+        return;
+    }
+    const uint32_t handle = ctx->gpr[4];
+    const uint32_t id = ctx->gpr[5];
+    const auto chain = GameEventTrace::Chain(ctx);
+    const bool readable = handle != 0 && Memory::Contains(handle, 4);
+    uint32_t before = 0;
+    if (readable) {
+        Memory::TryRead32(handle, before);
+    }
+    const int64_t outer = GameEventTrace::t_startingSound;
+    GameEventTrace::t_startingSound = id;
+    MKW_GUEST_NEXT(800A3F90)(ctx);
+    GameEventTrace::t_startingSound = outer;
+    const uint32_t result = ctx->gpr[3];
+    uint32_t sound = 0;
+    if (readable) {
+        Memory::TryRead32(handle, sound);
+    }
+    const bool remembered = sound != 0 && Writer::Get().RememberSound(sound, id);
+    if (sound != 0 && (sound != before || remembered)) {
+        Writer::Get().Row("sound_hold", id, std::to_string(result), GameEventTrace::Hex(sound), "", chain);
+    }
+}
+REGISTER_NATIVE_WRAPPER_AS(0x800A3F90, EventTrace_HoldSound_800a3f90, "EventTrace_HoldSound_800a3f90");
 
 namespace {
 int64_t TracedSoundId(uint32_t sound) {

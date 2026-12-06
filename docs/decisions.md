@@ -105,6 +105,13 @@ Reason: The user wants every event that rumbles the Wii Remote or plays a sound 
 Alternatives considered: Static scan of the translated code only (kept for rumble, cannot cover the speaker). Listening in Dolphin with speaker emulation (manual, and gives no sound ids).
 Revisit if: The effects themselves should be driven by these hooks (a separate decision), or a wrapper measurably slows the game with the trace off.
 
+## 2026-12-06 — Event trace also wraps detail_HoldSound
+Status: Accepted
+Confidence: High
+Decision: The trace from the entry above also wraps `SoundStartable::detail_HoldSound`, under the same rules (chained, read-only, off unless `MKW_EVENT_TRACE` is set). It logs a held sound when its handle starts holding it, not on every frame it is held.
+Reason: The Wii Remote's Spiny Shell warning is a held sound. Without this wrapper the trace attributed its speaker routing to whatever sound last used the same sound object.
+Revisit if: Held sounds start through yet another function.
+
 # History
 
 ## 2026-12-03 — v1 scope: adaptive triggers and custom rumble through SDL
