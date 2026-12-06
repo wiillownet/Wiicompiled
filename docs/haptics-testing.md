@@ -172,6 +172,18 @@ can't reach alone.
 - [ ] Wall at speed: pulse sized by speed. A slow scrape: nothing.
 - [ ] Trick landing or a long jump: short thump. A small hop: nothing.
 
+**5. HD haptics (USB only)**
+- [ ] On USB in a race, F10 shows "HD haptics: on" under the toggle; on Bluetooth it says to
+      plug in a cable and the plain rumble is used.
+- [ ] Engine hum follows speed; nothing comes out of the controller speaker.
+- [ ] Drift: slip texture changes with the ground (road, dirt, ice); sparks join at blue and
+      change at orange.
+- [ ] Boost panel, mushroom, ramp, mini-turbo, wall, landing and hits each play once.
+- [ ] Pause, F10, finish and toggle off silence the motors at once.
+- [ ] `[hd] enabled = false` in the profile: plain rumble back on save.
+- [ ] Set a sound name to something that does not exist: F10 names it as not usable, the
+      rest keep playing.
+
 **Release (the controller must never be left stiff)**
 - [ ] Pause during a drift: trigger goes free; resume and re-drift: works again.
 - [ ] F10 open during a drift: trigger goes free.
@@ -206,6 +218,8 @@ Logs go to `D:\Developer\WiiCompiled-haptics\UserData\Logs\<base|retro_rewind>_<
 (older than four days are pruned). The module's lines start with `[haptics]`:
 - `effect profile loaded from ...` on each successful load.
 - `effect profile not applied (...)` with the parse error.
+- `HD haptics on <device>` and `HD haptics stopped` when the motor audio opens and closes;
+  `HD haptics: ...` lines for an audio device or sound that could not be used.
 - `kart data did not pass validation during a race` means the inferred kart-manager layout was
   wrong for that build; game-state effects stay off and the game's own rumble is used.
 

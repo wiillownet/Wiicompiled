@@ -1,8 +1,9 @@
 #pragma once
 
 // DualSense haptics: adaptive-trigger resistance and rumble driven by what happens in the
-// race (drift charge, surfaces, boosts, hits). Opt in from F10 > Controller settings.
-// Output only: it reads game state and writes to the controller, never to the game.
+// race (drift charge, surfaces, boosts, hits). Over USB, HD haptics play the game's own sound
+// effects on the controller's motors instead of the rumble. Opt in from F10 > Controller
+// settings. Output only: it reads game state and writes to the controller, never to the game.
 // Effects are tuned in DualSenseHaptics.toml in the user data folder, reloaded on save.
 
 #include <cstdint>
@@ -32,6 +33,7 @@ bool PortIsDualSense(uint32_t port) noexcept;
 struct ProfileStatus {
     std::string path;
     std::string error; // empty when the last load succeeded
+    std::string hd;    // HD haptics state for the settings menu; empty when not in use
 };
 ProfileStatus Profile() noexcept;
 

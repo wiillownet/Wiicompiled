@@ -237,3 +237,33 @@ the pad disconnects or stops being a DualSense, and on exit.
 **Verification.** Unit tests cover encoders, profile parsing and the engine. Physics staying
 identical is checked by ghost replays with haptics on and off (test instructions). No
 game-state write exists in the module; `Memory::Write*` is not used anywhere in it.
+
+## 9. HD haptics (USB)
+
+Scope and source are in `decisions.md` (2026-12-06 entries). Over USB the DualSense is also a
+4-channel 48 kHz audio device; channels 3 and 4 drive the left and right motors directly, so
+the motors can play real waveforms instead of the rumble's two speed values. Bluetooth audio
+is not reachable through SDL, so HD haptics are USB only and a wireless pad keeps the rumble.
+
+New files, all in `runtime/`:
+- `include/game_sound_archive.h`, `src/game_sound_archive.cpp`: reads `revo_kart.brsar` from
+  the user's extracted disc and decodes one sound effect (sequence, bank, wave archive, DSP
+  ADPCM) to a mono float wave, in memory. Only the archive's index stays in memory; nothing is
+  written to disk. Unit tested with a synthetic archive in `tests/game_sound_archive_tests.cpp`;
+  `MKW_TEST_BRSAR` points the optional real-file test at a user's own archive.
+- `include/dualsense_hd.h`, `src/dualsense_hd.cpp`: the mixer (three loops for engine, drift
+  slip and sparks, eight one-shots) and the director that maps each game frame to what plays.
+  Two modes per sound: textured (the sound itself, low-passed) and smooth (its loudness on a
+  steady carrier tone). Tested in `tests/dualsense_hd_tests.cpp`.
+
+`dualsense_haptics.cpp` owns the device. With `[hd] enabled`, "Controller vibration" on, and a
+DualSense in a race on a USB cable, it opens the first 4-channel playback device named after
+the controller, decodes the profile's sounds on a worker thread, and calls the director each
+guest frame with the stream locked. That pad's rumble stays at zero while HD plays; triggers
+are unchanged. The first wired DualSense gets HD; other pads keep the rumble. The event bits
+(boost panel, ramp, mushroom, mini-turbo and super mini-turbo release, hit, wall, landing)
+come from the same effect engine that drives the rumble, so both stay in step.
+
+Open: whether SDL's own rumble path can override the audio haptics on some firmware (the module
+sends no rumble while HD plays, apart from the one stop when it takes the port); drift direction
+is not in the kart snapshot, so sparks play on both motors.

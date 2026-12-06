@@ -23,14 +23,6 @@ Decision: Effects are defined in a TOML effect profile that hot reloads while th
 Reason: Tuning haptics needs fast iteration without rebuilding or restarting.
 Revisit if: Hot reload causes stutter or file-watching becomes a portability problem.
 
-## 2026-12-03 — v1 scope: adaptive triggers and custom rumble through SDL
-Status: Accepted
-Confidence: High
-Decision: v1 is DualSense adaptive-trigger effects plus custom rumble, over USB and Bluetooth, using the SDL gamepad handle the runtime already owns. No separate HID library, nothing Windows-specific. HD audio-driven haptics are out of scope for v1.
-Reason: SDL already owns the device and supports DualSense effect reports over both transports; a second HID path would fight SDL for the device.
-Alternatives considered: Separate HID library (rejected: device contention, extra dependency). Audio-driven HD haptics (deferred: USB-only, much larger scope).
-Revisit if: v2 takes on HD haptics.
-
 ## 2026-12-03 — PAL RMCP01 first, decomp-named hooks
 Status: Accepted
 Confidence: High
@@ -88,3 +80,29 @@ Confidence: Low
 Decision: Local human karts, in player-index order, map to active GameCube ports in port order.
 Reason: Exact for one local player. The game's own per-player controller link (`RaceConfig::Player::mControllerId`) has no verified offset yet.
 Revisit if: Split-screen testing shows a DualSense following the wrong kart.
+
+## 2026-12-06 — HD haptics in scope: audio to the DualSense motors over USB
+Status: Accepted
+Confidence: Medium
+Decision: Supersedes the 2026-12-03 v1 scope entry. HD haptics are in scope. Over USB the DualSense is a 4-channel 48 kHz audio device whose channels 3 and 4 drive the left and right motors; the module opens it through SDL audio and plays processed waveforms there. Adaptive triggers and the HID rumble path stay; HID rumble is turned off on a port while HD haptics drive it. Bluetooth keeps the HID rumble path.
+Reason: A standalone test on real hardware confirmed the channel mapping and the user found audio-driven haptics far richer than rumble. SDL audio is already linked, so no new dependency.
+Alternatives considered: Bluetooth HD haptics (rejected for now: undocumented HID audio reports). Rumble only (rejected: the user's main interest is HD haptics).
+Revisit if: SDL gains a DualSense haptics API, or Bluetooth haptics get documented.
+
+## 2026-12-06 — HD haptics from the game's own sounds, decoded at runtime from the user's disc
+Status: Accepted
+Confidence: Medium
+Decision: Each effect plays a sound effect from the game's revo_kart.brsar, read through the runtime's DVD root and decoded in memory at startup, then shaped per effect: "textured" (low-passed sound) or "smooth" (its loudness on a carrier tone), with pitch, strength and side from the TOML profile. Effects are triggered by the same game-state diffs as the rest of the module. Nothing ripped or derived from game data is committed or written to disk.
+Reason: In a blind-ish tour on hardware the user preferred the game's own sounds over synthesized ones, mostly textured. Decoding at runtime keeps the repo free of Nintendo audio, needs no setup step, and follows the project's model of building from user-owned assets.
+Alternatives considered: Live tap of the game's voices in the AX mixer (rejected by the user: needs a hook in ax_mix.cpp and voice identification). An offline ripping step that writes WAVs (rejected: extra setup, derived audio on disk). Synthesized waveforms (rejected: did not match the game's feel).
+Revisit if: Effects driven by state diffs drift out of sync with the game's audio, or Retro Rewind's sound replacements are not picked up.
+
+# History
+
+## 2026-12-03 — v1 scope: adaptive triggers and custom rumble through SDL
+Status: Superseded by 2026-12-06
+Confidence: High
+Decision: v1 is DualSense adaptive-trigger effects plus custom rumble, over USB and Bluetooth, using the SDL gamepad handle the runtime already owns. No separate HID library, nothing Windows-specific. HD audio-driven haptics are out of scope for v1.
+Reason: SDL already owns the device and supports DualSense effect reports over both transports; a second HID path would fight SDL for the device.
+Alternatives considered: Separate HID library (rejected: device contention, extra dependency). Audio-driven HD haptics (deferred: USB-only, much larger scope).
+Revisit if: v2 takes on HD haptics.

@@ -756,6 +756,8 @@ void DrawDualSenseHapticsSettings() {
         ImGui::SetTooltip("Adaptive-trigger resistance while drifting, with a click when each mini-turbo is ready,\n"
                           "and rumble for surfaces, boosts, hits and wall bumps. DualSense controllers only;\n"
                           "other controllers keep the game's own vibration. Mario Kart Wii PAL for now.\n"
+                          "Over USB, HD haptics play the game's own sound effects on the motors instead\n"
+                          "of the rumble (read from your game data, never saved).\n"
                           "Tune the effects in %s (applied on save).",
                           profile.path.c_str());
     }
@@ -766,6 +768,9 @@ void DrawDualSenseHapticsSettings() {
     if (enabled && !anyDualSense) {
         ImGui::SameLine();
         ImGui::TextDisabled("(no DualSense assigned)");
+    }
+    if (enabled && anyDualSense && !profile.hd.empty()) {
+        ImGui::TextDisabled("HD haptics: %s", profile.hd.c_str());
     }
     if (enabled && !profile.error.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.3f, 1.0f), "Effect profile not applied: %s", profile.error.c_str());
