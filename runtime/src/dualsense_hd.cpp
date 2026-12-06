@@ -189,13 +189,21 @@ void Director::Step(const KartFrame& frame, const Output& output, const Profile&
     const Voice& slip = SlipVoice(frame, hd);
     mixer.SetLoop(Mixer::kSlip, wave(slip), slip, drifting ? 1.0f : 0.0f, slip.pitch);
 
-    // Charged mini-turbo: sparks, orange once a super mini-turbo is ready (karts only).
+    // Mini-turbo ready: one pulse at blue sparks, another at orange (karts only).
     const auto& drift = profile.drift;
-    const bool orange = !frame.isBike && frame.smtCharge >= drift.smtThreshold;
-    const bool blue = frame.mtCharge >= drift.mtThreshold;
-    const Voice& sparks = orange ? hd.sparksOrange : hd.sparksBlue;
-    mixer.SetLoop(Mixer::kSparks, wave(sparks), sparks, frame.driftState != 0 && (blue || orange) ? 1.0f : 0.0f,
-                  sparks.pitch);
+    const bool inDrift = frame.driftState != 0;
+    const bool orange = inDrift && !frame.isBike && frame.smtCharge >= drift.smtThreshold;
+    const bool blue = inDrift && frame.mtCharge >= drift.mtThreshold;
+    constexpr int kBlueKey = 2001;
+    constexpr int kOrangeKey = 2002;
+    if (blue && !m_wasBlue) {
+        mixer.Trigger(wave(hd.sparksBlue), hd.sparksBlue, 1.0f, kBlueKey);
+    }
+    if (orange && !m_wasOrange) {
+        mixer.Trigger(wave(hd.sparksOrange), hd.sparksOrange, 1.0f, kOrangeKey);
+    }
+    m_wasBlue = blue;
+    m_wasOrange = orange;
 
     if (hd.gameEvents) {
         m_hasPrevious = true;

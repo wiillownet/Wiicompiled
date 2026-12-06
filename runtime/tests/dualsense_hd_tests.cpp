@@ -108,6 +108,11 @@ void TestDirector() {
     std::map<std::string, WavePtr> waves;
     Profile profile;
     profile.hd.gameEvents = false; // this test covers the kart-state one-shots
+    // The loops are off by default; name sounds so they play here.
+    profile.hd.engineKart.sound = "SE_VCL_CAR_KART_LOOP";
+    profile.hd.slipRoad.sound = "SE_VCL_SLIP_ASPHALT";
+    profile.hd.slipLoose.sound = profile.hd.slipOffroad.sound = "SE_VCL_SLIP_DIRT";
+    profile.hd.slipIce.sound = "SE_VCL_SLIP_ICE";
     for (const Voice* v : {&profile.hd.engineKart, &profile.hd.slipRoad, &profile.hd.slipIce, &profile.hd.sparksBlue,
                            &profile.hd.sparksOrange, &profile.hd.boost, &profile.hd.wall}) {
         waves[v->sound] = Sine(0.2f);
@@ -134,25 +139,26 @@ void TestDirector() {
     frame.floorKclMask = DualSenseEffects::KclBit(DualSenseEffects::kKclSlipperyRoad2);
     director.Step(frame, Output{}, profile, lookup, mixer);
     Check(mixer.LoopWave(Mixer::kSlip) == waves["SE_VCL_SLIP_ICE"], "drifting on ice plays the ice slip sound");
-    Check(mixer.LoopTarget(Mixer::kSparks) == 0.0f, "no sparks before a mini-turbo is charged");
+    Check(mixer.ActiveOneShots() == 0, "no spark pulse before a mini-turbo is charged");
 
     frame.mtCharge = profile.drift.mtThreshold;
     director.Step(frame, Output{}, profile, lookup, mixer);
-    Check(mixer.LoopTarget(Mixer::kSparks) > 0.0f && mixer.LoopWave(Mixer::kSparks) == waves["SE_VCL_DRIFT_HIBANA_BLUE"],
-          "a charged mini-turbo plays blue sparks");
+    Check(mixer.ActiveOneShots() == 1, "a mini-turbo becoming ready pulses once");
+    director.Step(frame, Output{}, profile, lookup, mixer);
+    Check(mixer.ActiveOneShots() == 1, "staying charged does not pulse again");
     frame.smtCharge = profile.drift.smtThreshold;
     director.Step(frame, Output{}, profile, lookup, mixer);
-    Check(mixer.LoopWave(Mixer::kSparks) == waves["SE_VCL_DRIFT_HIBANA_RED"], "a super mini-turbo plays orange sparks");
+    Check(mixer.ActiveOneShots() == 2, "a super mini-turbo becoming ready pulses again");
 
     Output events;
     events.events = DualSenseEffects::kEventBoostPanel | DualSenseEffects::kEventWall;
     events.wallScale = 0.5f;
     director.Step(frame, events, profile, lookup, mixer);
-    Check(mixer.ActiveOneShots() == 2, "a boost and a wall each trigger a one-shot");
+    Check(mixer.ActiveOneShots() == 4, "a boost and a wall each trigger a one-shot");
 
     events.events = DualSenseEffects::kEventLanding; // its sound is not loaded
     director.Step(frame, events, profile, lookup, mixer);
-    Check(mixer.ActiveOneShots() == 2, "an effect whose sound is missing plays nothing");
+    Check(mixer.ActiveOneShots() == 4, "an effect whose sound is missing plays nothing");
 
     frame.isBike = true;
     director.Step(frame, Output{}, profile, lookup, mixer);
@@ -160,9 +166,12 @@ void TestDirector() {
 
     Mixer quiet;
     Director gameDriven;
-    const Profile defaults; // game_events on
+    const Profile defaults; // game_events on, loops off
+    frame.mtCharge = frame.smtCharge = 0;
     gameDriven.Step(frame, events, defaults, lookup, quiet);
     Check(quiet.ActiveOneShots() == 0, "with game events on, kart-state events play nothing");
+    Check(quiet.LoopTarget(Mixer::kEngine) == 0.0f && quiet.LoopTarget(Mixer::kSlip) == 0.0f,
+          "the engine and slip loops are off by default");
 }
 
 void TestSignals() {
@@ -178,7 +187,7 @@ void TestSignals() {
     using GameSignals::Kind;
     Mixer mixer;
     Director director;
-    director.Signals({{Kind::Rumble, 3}, {Kind::Rumble, 19}}, profile, lookup, mixer);
+    director.Signals({{Kind::Rumble, 3}, {Kind::Rumble, 9}}, profile, lookup, mixer);
     Check(mixer.ActiveOneShots() == 2, "mapped rumble patterns each start a one-shot");
     director.Signals({{Kind::Rumble, 3}}, profile, lookup, mixer);
     Check(mixer.ActiveOneShots() == 2, "a pattern repeated while its sound plays does not restart it");
@@ -254,7 +263,7 @@ strength = 5.0
 )";
     Check(DualSenseEffects::ParseProfile(text, profile, error), "an [hd] profile parses: " + error);
     Check(std::fabs(profile.hd.master - 0.9f) < 1e-6f, "hd.master is read");
-    Check(profile.hd.engineKart.sound == "SE_A" && profile.hd.engineBike.sound == "SE_VCL_BIKE_4ST_LOOP",
+    Check(profile.hd.engineKart.sound == "SE_A" && profile.hd.engineBike.sound.empty(),
           "engine sounds are read separately");
     Check(profile.hd.engineKart.mode == Profile::HdMode::Smooth && profile.hd.engineBike.mode == Profile::HdMode::Smooth,
           "engine settings apply to both engine sounds");

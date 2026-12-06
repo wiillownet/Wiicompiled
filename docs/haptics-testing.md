@@ -175,9 +175,9 @@ can't reach alone.
 **5. HD haptics (USB only)**
 - [ ] On USB in a race, F10 shows "HD haptics: on" under the toggle; on Bluetooth it says to
       plug in a cable and the plain rumble is used.
-- [ ] Engine hum follows speed; nothing comes out of the controller speaker.
-- [ ] Drift: slip texture changes with the ground (road, dirt, ice); sparks join at blue and
-      change at orange.
+- [ ] Nothing comes out of the controller speaker. No constant buzz while driving (the engine
+      and slip loops are off by default; `[hd.engine]` and `[hd.slip_*]` turn them on).
+- [ ] Drift: one pulse when blue sparks appear, another at orange.
 - [ ] Boost panel, mushroom, ramp, mini-turbo, wall, landing and hits each play once, in step
       with the game's own sound.
 - [ ] Menus (USB): a short tick each time the cursor moves onto a button; no plain rumble on

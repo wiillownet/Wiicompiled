@@ -127,16 +127,19 @@ struct Profile {
     struct Hd {
         bool enabled = true;
         float master = 0.6f;
-        HdVoice engineKart{"SE_VCL_CAR_KART_LOOP", HdMode::Textured, 0.2f};
-        HdVoice engineBike{"SE_VCL_BIKE_4ST_LOOP", HdMode::Textured, 0.2f};
+        // Continuous loops are off by default (constant buzzing); name a sound to turn one on,
+        // e.g. "SE_VCL_CAR_KART_LOOP", "SE_VCL_BIKE_4ST_LOOP", "SE_VCL_SLIP_ASPHALT".
+        HdVoice engineKart{"", HdMode::Textured, 0.2f};
+        HdVoice engineBike{"", HdMode::Textured, 0.2f};
         float enginePitchIdle = 0.6f; // engine pitch at a standstill
         float enginePitchTop = 1.4f;  // engine pitch at top speed
-        HdVoice slipRoad{"SE_VCL_SLIP_ASPHALT"};
-        HdVoice slipLoose{"SE_VCL_SLIP_DIRT"};
-        HdVoice slipOffroad{"SE_VCL_SLIP_DIRT"};
-        HdVoice slipIce{"SE_VCL_SLIP_ICE"};
-        HdVoice sparksBlue{"SE_VCL_DRIFT_HIBANA_BLUE", HdMode::Smooth, 1.0f, 0.7f};
-        HdVoice sparksOrange{"SE_VCL_DRIFT_HIBANA_RED", HdMode::Smooth, 1.0f, 0.7f};
+        HdVoice slipRoad{""};
+        HdVoice slipLoose{""};
+        HdVoice slipOffroad{""};
+        HdVoice slipIce{""};
+        // Played once when a mini-turbo (blue) or super mini-turbo (orange) is ready.
+        HdVoice sparksBlue{"SE_VCL_DRIFT_HIBANA_BLUE", HdMode::Smooth, 0.6f, 0.7f};
+        HdVoice sparksOrange{"SE_VCL_DRIFT_HIBANA_RED", HdMode::Smooth, 0.8f, 0.7f};
         HdVoice boost{"SE_VCL_DASH"};
         HdVoice rampBoost{"SE_VCL_DASHJ", HdMode::Smooth};
         HdVoice miniTurbo{"SE_VCL_DASH", HdMode::Textured, 0.6f};
@@ -147,7 +150,7 @@ struct Profile {
         // One-shots from the game's own signals (game_signals.h). With game_events off, the
         // boost to hit voices above play from kart state instead.
         bool gameEvents = true;
-        HdVoice menu{"SE_UI_BTN_IN", HdMode::Textured, 0.8f};       // cursor onto a button
+        HdVoice menu{"SE_UI_BTN_IN", HdMode::Smooth, 1.5f, 1.0f, 300.0f, 120.0f}; // cursor onto a button
         HdVoice alarm{"SE_ITM_ALARM", HdMode::Textured, 0.7f};      // Spiny Shell homing in
         HdVoice alarmItem{"SE_ITM_ALARM_VCL", HdMode::Textured, 0.5f}; // an item coming at you
         std::map<int, HdVoice> rumble = DefaultRumbleVoices();     // game rumble pattern -> voice

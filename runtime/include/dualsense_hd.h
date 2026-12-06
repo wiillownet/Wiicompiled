@@ -79,6 +79,7 @@ public:
     void Reset() noexcept {
         m_hasPrevious = false;
         m_alarmFrames = m_alarmItemFrames = 0;
+        m_wasBlue = m_wasOrange = false;
     }
     // One game frame: frame and output are what Engine::Step saw and produced.
     void Step(const DualSenseEffects::KartFrame& frame, const DualSenseEffects::Output& output,
@@ -96,6 +97,8 @@ private:
     bool m_hasPrevious = false;
     int m_alarmFrames = 0;
     int m_alarmItemFrames = 0;
+    bool m_wasBlue = false;
+    bool m_wasOrange = false;
 };
 
 } // namespace DualSenseHd
