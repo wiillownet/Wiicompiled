@@ -83,6 +83,20 @@ From the repo root, with the branch checked out:
 ```powershell
 git -C D:\Developer\Wiicompiled switch feature/dualsense-haptics
 ```
+
+The native build runs offline (`FETCHCONTENT_FULLY_DISCONNECTED`), so the pinned third-party
+sources must be fetched once into `Dependencies\` first. Every download is checked against its
+SHA-256 pin. The folder is not in the repo's `.gitignore`, so exclude it locally:
+
+```powershell
+& .\Launcher\Prepare-Dependencies.ps1 -Destination D:\Developer\Wiicompiled\Dependencies
+```
+```powershell
+Add-Content -Encoding ascii .git\info\exclude "/Dependencies/"
+```
+
+Then build:
+
 ```powershell
 & .\Launcher\LocalBuild.ps1 -Workspace D:\Developer\Wiicompiled -Toolkit D:\Developer\WiiCompiled-haptics\Toolkit -Profile both -BaseOutputDirectory D:\Developer\WiiCompiled-haptics\Base -OutputDirectory D:\Developer\WiiCompiled-haptics\RetroRewind -RetroRewindPackageDirectory D:\Developer\WiiCompiled-haptics\RetroRewind6 -SkipRetroWfcPayload
 ```
