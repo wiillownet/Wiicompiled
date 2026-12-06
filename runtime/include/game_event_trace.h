@@ -5,6 +5,7 @@
 // user data folder (EventTrace\trace_<time>.csv). Off unless the MKW_EVENT_TRACE environment
 // variable is set to something other than 0. The wrappers only read; see docs/decisions.md
 // (2026-12-06, trace-only exception) and docs/haptics-testing.md for how to use it.
+// The rumble and held-sound wrappers also feed GameSignals for HD haptics (game_signals.h).
 
 #include <array>
 #include <cstdint>

@@ -326,6 +326,13 @@ target_include_directories(mkw_game_event_trace_tests PRIVATE "${MKW_TEST_RUNTIM
 target_compile_features(mkw_game_event_trace_tests PRIVATE cxx_std_17)
 add_test(NAME mkw_game_event_trace_tests COMMAND mkw_game_event_trace_tests)
 
+add_executable(mkw_game_signals_tests
+    "${MKW_TEST_RUNTIME_DIR}/tests/game_signals_tests.cpp"
+    "${MKW_TEST_RUNTIME_DIR}/src/game_signals.cpp")
+target_include_directories(mkw_game_signals_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_compile_features(mkw_game_signals_tests PRIVATE cxx_std_17)
+add_test(NAME mkw_game_signals_tests COMMAND mkw_game_signals_tests)
+
 add_executable(mkw_dualsense_hd_tests
     "${MKW_TEST_RUNTIME_DIR}/tests/dualsense_hd_tests.cpp"
     "${MKW_TEST_RUNTIME_DIR}/src/dualsense_hd.cpp"

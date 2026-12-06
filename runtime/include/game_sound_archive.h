@@ -45,6 +45,8 @@ public:
     // The name of sound `id` (its index in the archive, as the game's sound calls use), or
     // empty if there is none.
     std::string SoundName(uint32_t id) const;
+    // The id of sound `name`, or -1.
+    int SoundId(std::string_view name) const { return FindSound(name); }
     // Decodes the first wave a sequence sound plays. Throws ArchiveError.
     Wave Decode(std::string_view name) const;
 

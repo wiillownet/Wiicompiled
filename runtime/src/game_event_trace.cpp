@@ -1,6 +1,7 @@
 #include "game_event_trace.h"
 
 #include "abi_bridge.h"
+#include "game_signals.h"
 #include "game_sound_archive.h"
 #include "guest_function_imports.h"
 #include "memory.h"
@@ -195,6 +196,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x800A3E80, EventTrace_StartSound_800a3e80, "EventTra
 // Called every frame for as long as a held sound should keep playing (warnings, loops), so a
 // row is written only when the handle starts holding a new sound.
 extern "C" void EventTrace_HoldSound_800a3f90(CpuContext* ctx) {
+    GameSignals::PushHeldSound(ctx->gpr[5]); // HD haptics: warnings held this frame
     if (!GameEventTrace::g_enabled) {
         MKW_GUEST_NEXT(800A3F90)(ctx);
         return;
@@ -256,6 +258,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8008F650, EventTrace_SetRemoteOutVolume_8008f650, "
 // Input::ControllerHolder::RequestRumble (3 args): every kart, object and item rumble.
 // r4 looks like the rumble pattern; r5 and f1 are logged raw.
 extern "C" void EventTrace_RequestRumble_80521a34(CpuContext* ctx) {
+    GameSignals::PushRumble(ctx->gpr[4]);
     if (GameEventTrace::g_enabled) {
         Writer::Get().Row("rumble", ctx->gpr[4], std::to_string(ctx->gpr[5]), GameEventTrace::Float(ctx->fpr[1].d),
                           GameEventTrace::Hex(ctx->gpr[3]), GameEventTrace::Chain(ctx));
@@ -266,6 +269,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80521A34, EventTrace_RequestRumble_80521a34, "Event
 
 // Input::ControllerHolder::RequestRumbleByDuration: timed rumbles (menus use these).
 extern "C" void EventTrace_RequestRumbleByDuration_80521ed0(CpuContext* ctx) {
+    GameSignals::PushMenuRumble(ctx->gpr[4]);
     if (GameEventTrace::g_enabled) {
         Writer::Get().Row("rumble_duration", ctx->gpr[4], std::to_string(ctx->gpr[5]),
                           GameEventTrace::Float(ctx->fpr[1].d), GameEventTrace::Hex(ctx->gpr[3]),
