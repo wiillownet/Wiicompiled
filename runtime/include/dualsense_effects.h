@@ -127,16 +127,16 @@ struct Profile {
     struct Hd {
         bool enabled = true;
         float master = 0.6f;
-        // Continuous loops are off by default (constant buzzing); name a sound to turn one on,
-        // e.g. "SE_VCL_CAR_KART_LOOP", "SE_VCL_BIKE_4ST_LOOP", "SE_VCL_SLIP_ASPHALT".
+        // The engine loop is off by default (constant buzzing); name a sound to turn it on,
+        // e.g. "SE_VCL_CAR_KART_LOOP", "SE_VCL_BIKE_4ST_LOOP". Drift slip plays only while drifting.
         HdVoice engineKart{"", HdMode::Textured, 0.2f};
         HdVoice engineBike{"", HdMode::Textured, 0.2f};
         float enginePitchIdle = 0.6f; // engine pitch at a standstill
         float enginePitchTop = 1.4f;  // engine pitch at top speed
-        HdVoice slipRoad{""};
-        HdVoice slipLoose{""};
-        HdVoice slipOffroad{""};
-        HdVoice slipIce{""};
+        HdVoice slipRoad{"SE_VCL_SLIP_ASPHALT", HdMode::Textured, 0.5f};
+        HdVoice slipLoose{"SE_VCL_SLIP_DIRT", HdMode::Textured, 0.5f};
+        HdVoice slipOffroad{"SE_VCL_SLIP_DIRT", HdMode::Textured, 0.5f};
+        HdVoice slipIce{"SE_VCL_SLIP_ICE", HdMode::Textured, 0.5f};
         // Played once when a mini-turbo (blue) or super mini-turbo (orange) is ready.
         HdVoice sparksBlue{"SE_VCL_DRIFT_HIBANA_BLUE", HdMode::Smooth, 0.6f, 0.7f};
         HdVoice sparksOrange{"SE_VCL_DRIFT_HIBANA_RED", HdMode::Smooth, 0.8f, 0.7f};

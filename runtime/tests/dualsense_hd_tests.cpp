@@ -170,8 +170,9 @@ void TestDirector() {
     frame.mtCharge = frame.smtCharge = 0;
     gameDriven.Step(frame, events, defaults, lookup, quiet);
     Check(quiet.ActiveOneShots() == 0, "with game events on, kart-state events play nothing");
-    Check(quiet.LoopTarget(Mixer::kEngine) == 0.0f && quiet.LoopTarget(Mixer::kSlip) == 0.0f,
-          "the engine and slip loops are off by default");
+    Check(quiet.LoopTarget(Mixer::kEngine) == 0.0f, "the engine loop is off by default");
+    Check(defaults.hd.slipRoad.sound == "SE_VCL_SLIP_ASPHALT" && defaults.hd.rumble.count(19) == 1,
+          "drift slip and the item box pattern are on by default");
 }
 
 void TestSignals() {

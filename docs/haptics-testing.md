@@ -175,11 +175,12 @@ can't reach alone.
 **5. HD haptics (USB only)**
 - [ ] On USB in a race, F10 shows "HD haptics: on" under the toggle; on Bluetooth it says to
       plug in a cable and the plain rumble is used.
-- [ ] Nothing comes out of the controller speaker. No constant buzz while driving (the engine
-      and slip loops are off by default; `[hd.engine]` and `[hd.slip_*]` turn them on).
+- [ ] Nothing comes out of the controller speaker. No constant buzz while driving straight (the
+      engine loop is off by default; `[hd.engine]` turns it on). Drifting adds a light slip
+      texture that changes with the ground (`[hd.slip_*]`).
 - [ ] Drift: one pulse when blue sparks appear, another at orange.
-- [ ] Boost panel, mushroom, ramp, mini-turbo, wall, landing and hits each play once, in step
-      with the game's own sound.
+- [ ] Boost panel, mushroom, ramp, mini-turbo, wall, item box, Mega Mushroom and hits each play
+      once, in step with the game's own sound. Rubbing another kart gives a light repeating knock.
 - [ ] Menus (USB): a short tick each time the cursor moves onto a button; no plain rumble on
       top of it. Pause and results screens tick too.
 - [ ] Spiny Shell homing in: an alarm on the motors until it lands. An item coming at you (the

@@ -399,14 +399,18 @@ strength = 0.2
 pitch_idle = 0.6
 pitch_top = 1.4
 
-[hd.slip_road]               # while drifting, by ground type. Off ("") by default; try
-sound = ""                   # "SE_VCL_SLIP_ASPHALT"
+[hd.slip_road]               # while drifting, by ground type; sound = "" turns one off
+sound = "SE_VCL_SLIP_ASPHALT"
+strength = 0.5
 [hd.slip_loose]
-sound = ""                   # "SE_VCL_SLIP_DIRT"
+sound = "SE_VCL_SLIP_DIRT"
+strength = 0.5
 [hd.slip_offroad]
-sound = ""                   # "SE_VCL_SLIP_DIRT"
+sound = "SE_VCL_SLIP_DIRT"
+strength = 0.5
 [hd.slip_ice]
-sound = ""                   # "SE_VCL_SLIP_ICE"
+sound = "SE_VCL_SLIP_ICE"
+strength = 0.5
 
 [hd.sparks_blue]             # once, when a mini-turbo is ready
 sound = "SE_VCL_DRIFT_HIBANA_BLUE"
@@ -452,6 +456,8 @@ strength = 0.5
 # every frame plays its sound once and again only after it ends. Numbers not listed are
 # silent. Meanings come from traces; "?" marks a guess.
 [hd.rumble]
+0 = { sound = "SE_VCL_COL_CAR", strength = 0.4 }                 # touching another kart (repeats)
+1 = { sound = "SE_VCL_COL_CONCRETE", strength = 0.6 }            # wall or object hit
 3 = { sound = "SE_VCL_DASH", mode = "smooth", strength = 0.7 }   # boosts: start, mushroom, trick landing, slipstream
 4 = { sound = "SE_VCL_DASHJ", mode = "smooth", strength = 0.5 }  # boost panel or ramp ?
 5 = { sound = "SE_VCL_DASH", mode = "smooth", strength = 0.6 }   # mini-turbo release
@@ -460,13 +466,11 @@ strength = 0.5
 11 = { sound = "SE_ITM_STAR_HIT", strength = 0.7 }               # shell or star knockback
 12 = { sound = "SE_ITM_STAR_HIT", strength = 0.7 }               # Bullet Bill hit
 15 = { sound = "SE_VCL_SPIN", strength = 0.7 }                   # lightning
+19 = { sound = "SE_ITM_BOX_BRK", strength = 0.6 }                # item box
+27 = { sound = "SE_ITM_BIG_KINOKO_USE", mode = "smooth", strength = 0.7 } # Mega Mushroom
 36 = { sound = "SE_ITM_STAR_HIT", strength = 0.7 }               # launched (Spiny Shell, bomb)
 # More to try, one per line (all off by default):
-# 0 = { sound = "SE_VCL_COL_CAR", strength = 0.5 }      # touching another kart (repeats)
-# 1 = { sound = "SE_VCL_COL_CONCRETE", strength = 0.8 } # wall or object hit
-# 19 = { sound = "SE_ITM_BOX_BRK", strength = 0.7 }     # item box
 # 24 = { sound = "SE_VCL_COL_CAR" }                     # kart bump
-# 27 = { sound = "SE_ITM_BIG_KINOKO_USE", mode = "smooth" } # Mega Mushroom
 # 34 = { sound = "SE_VCL_COL_CAR" }                     # crushed (Thwomp, press, Mega)
 # 40 = { sound = "SE_ITM_KILLER_OFF", mode = "smooth" } # Bullet Bill ends
 )";
@@ -530,8 +534,10 @@ std::array<uint8_t, kEffectsPayloadSize> TriggerPayload(const TriggerEffect& rig
 
 std::map<int, Profile::HdVoice> Profile::Hd::DefaultRumbleVoices() {
     using M = HdMode;
-    // Only the big moments: boosts, mini-turbo release and item hits.
+    // Boosts, mini-turbo release, item hits, plus contact, walls, item boxes and Mega.
     return {
+        {0, {"SE_VCL_COL_CAR", M::Textured, 0.4f}},
+        {1, {"SE_VCL_COL_CONCRETE", M::Textured, 0.6f}},
         {3, {"SE_VCL_DASH", M::Smooth, 0.7f}},
         {4, {"SE_VCL_DASHJ", M::Smooth, 0.5f}},
         {5, {"SE_VCL_DASH", M::Smooth, 0.6f}},
@@ -540,6 +546,8 @@ std::map<int, Profile::HdVoice> Profile::Hd::DefaultRumbleVoices() {
         {11, {"SE_ITM_STAR_HIT", M::Textured, 0.7f}},
         {12, {"SE_ITM_STAR_HIT", M::Textured, 0.7f}},
         {15, {"SE_VCL_SPIN", M::Textured, 0.7f}},
+        {19, {"SE_ITM_BOX_BRK", M::Textured, 0.6f}},
+        {27, {"SE_ITM_BIG_KINOKO_USE", M::Smooth, 0.7f}},
         {36, {"SE_ITM_STAR_HIT", M::Textured, 0.7f}},
     };
 }
